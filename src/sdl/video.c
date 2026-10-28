@@ -33,11 +33,6 @@ void Vid_ControllerButtonUp(SDL_ControllerButtonEvent *event);
 void Vid_ControllerAdded(SDL_ControllerDeviceEvent *event);
 void Vid_ControllerRemoved(SDL_ControllerDeviceEvent *event);
 void Vid_ControllerInit(void);
-void Vid_JoystickButtonDown(SDL_JoyButtonEvent *event);
-void Vid_JoystickButtonUp(SDL_JoyButtonEvent *event);
-void Vid_JoystickHatMotion(SDL_JoyHatEvent *event);
-void Vid_JoystickAxisMotion(SDL_JoyAxisEvent *event);
-void Vid_ControllerAxisMotion(SDL_ControllerAxisEvent *event);
 
 struct palette {
 	char name[13]; // Up to 12 characters will display correctly on the menu
@@ -197,32 +192,28 @@ void Vid_Update(void)
 		vid_vram -= SCR_HGHT * vid_pitch;
 	}
 
-	// Convert the game's 8-bit indexed framebuffer to RGBA and upload it.
+	// Blit from the paletted 8-bit screen buffer to the intermediate
+	// 32-bit RGBA buffer that we can load into the texture.
 	SDL_LowerBlit(screenbuf, &blit_rect, argbbuffer, &blit_rect);
+
+	// Update intermediate texture with the contents of the RGBA buffer.
 	SDL_UpdateTexture(texture, NULL, argbbuffer->pixels, argbbuffer->pitch);
+
+	// Make sure the pillarboxes are kept clear each frame.
 	SDL_RenderClear(renderer);
-#ifdef SOPWITH_PSP
-	// Render directly at native PSP display coordinates, preserving the
-	// game's aspect ratio and centering the image instead of stretching it.
-	{
-		int src_h = SCR_HGHT + TouchAreaHeight();
-		SDL_Rect dst = {0, 0, 480, 272};
-		if (480 * src_h > 272 * SCR_WDTH) {
-			dst.w = (272 * SCR_WDTH) / src_h;
-			dst.x = (480 - dst.w) / 2;
-		} else {
-			dst.h = (480 * src_h) / SCR_WDTH;
-			dst.y = (272 - dst.h) / 2;
-		}
-		SDL_RenderCopy(renderer, texture, NULL, &dst);
-	}
-#else
+
+	// Render this intermediate texture into the upscaled texture
+	// using "nearest" integer scaling.
 	SDL_SetRenderTarget(renderer, texture_upscaled);
 	SDL_RenderCopy(renderer, texture, NULL, NULL);
+
+	// Finally, render this upscaled texture to screen using linear scaling.
 	SDL_SetRenderTarget(renderer, NULL);
 	SDL_RenderCopy(renderer, texture_upscaled, NULL, NULL);
-#endif
+
+	// Draw!
 	SDL_RenderPresent(renderer);
+
 	SDL_LockSurface(screenbuf);
 }
 
@@ -410,7 +401,7 @@ static void Vid_SetMode(void)
 	int n;
 	int w, h;
 	int flags = 0, renderer_flags = 0;
-	Uint32 rmask, gmask, bmask, amask;
+	unsigned int rmask, gmask, bmask, amask;
 	int bpp;
 
 	if (SDL_Init(SDL_INIT_VIDEO) < 0) {
@@ -419,44 +410,6 @@ static void Vid_SetMode(void)
 	}
 	srand(time(NULL));
 
-#ifdef SOPWITH_PSP
-	// Use the PSP's native display size and a single streaming texture.
-	w = 480;
-	h = 272;
-	flags = SDL_WINDOW_SHOWN;
-	if (window == NULL) {
-		window = SDL_CreateWindow(PACKAGE_STRING, 0, 0, w, h, flags);
-	}
-	if (window == NULL) {
-		ErrorExit("Failed to open SDL window: %s", SDL_GetError());
-	}
-	if (renderer == NULL) {
-		renderer = SDL_CreateRenderer(window, -1,
-		    SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
-		if (renderer == NULL) {
-			renderer = SDL_CreateRenderer(window, -1, 0);
-		}
-	}
-	if (renderer == NULL) {
-		ErrorExit("Failed to create SDL renderer: %s", SDL_GetError());
-	}
-	/* PSP output is positioned explicitly in Vid_Update above. */
-	pixel_format = SDL_PIXELFORMAT_RGBA32;
-	for (n = 0; n < NUM_KEYS; ++n) keysdown[n] = 0;
-	SDL_ShowCursor(SDL_DISABLE);
-	if (argbbuffer != NULL) SDL_FreeSurface(argbbuffer);
-	argbbuffer = SDL_CreateRGBSurfaceWithFormat(0, SCR_WDTH,
-	    SCR_HGHT + TOUCH_AREA_HEIGHT, 32, SDL_PIXELFORMAT_RGBA32);
-	if (argbbuffer == NULL) ErrorExit("Failed to create PSP frame buffer: %s", SDL_GetError());
-	SDL_FillRect(argbbuffer, NULL, 0xff000000);
-	if (texture != NULL) SDL_DestroyTexture(texture);
-	texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32,
-	    SDL_TEXTUREACCESS_STREAMING, SCR_WDTH, SCR_HGHT + TouchAreaHeight());
-	if (texture == NULL) ErrorExit("Failed to create PSP texture: %s", SDL_GetError());
-	if (texture_upscaled != NULL) SDL_DestroyTexture(texture_upscaled);
-	texture_upscaled = NULL;
-	return;
-#else
 	GetWindowSize(&w, &h);
 
 	flags = SDL_WINDOW_RESIZABLE;
@@ -549,7 +502,6 @@ static void Vid_SetMode(void)
 
 	// Initially create the upscaled texture for rendering to screen
 	CreateUpscaledTexture(1);
-#endif
 }
 
 void Vid_Shutdown(void)
@@ -928,32 +880,12 @@ static void GetEvents(void)
 			Vid_ControllerButtonUp(&event.cbutton);
 			break;
 
-		case SDL_CONTROLLERAXISMOTION:
-			Vid_ControllerAxisMotion(&event.caxis);
-			break;
-
 		case SDL_CONTROLLERDEVICEADDED:
 			Vid_ControllerAdded(&event.cdevice);
 			break;
 
 		case SDL_CONTROLLERDEVICEREMOVED:
 			Vid_ControllerRemoved(&event.cdevice);
-			break;
-
-		case SDL_JOYBUTTONDOWN:
-			Vid_JoystickButtonDown(&event.jbutton);
-			break;
-
-		case SDL_JOYBUTTONUP:
-			Vid_JoystickButtonUp(&event.jbutton);
-			break;
-
-		case SDL_JOYHATMOTION:
-			Vid_JoystickHatMotion(&event.jhat);
-			break;
-
-		case SDL_JOYAXISMOTION:
-			Vid_JoystickAxisMotion(&event.jaxis);
 			break;
 		}
 	}

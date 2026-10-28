@@ -7,12 +7,18 @@
 // ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
 // FITNESS FOR A PARTICULAR PURPOSE.
 //
-// Program entry point.
 //
+// Program entry point
+//
+// SDL sets up some routines which wrap the main function; however
+// the main sopwith files do not include the SDL headers.
+//
+
 #include <SDL.h>
+
 #include "swmain.h"
 
 int main(int argc, char *argv[])
 {
-    return swmain(argc, argv);
+	return swmain(argc, argv);
 }

@@ -69,7 +69,6 @@ static void comminit(void)
 	initialized = true;
 }
 
-#ifdef TCPIP
 // PollSocket returns 1 if there appears to be new data ready on the given
 // socket. It uses select() because this works everywhere, while every OS
 // seems to have their own unique way of setting a non-blocking socket.
@@ -88,7 +87,6 @@ static int PollSocket(int s)
 	}
 	return FD_ISSET(s, &in_fds) || FD_ISSET(s, &except_fds);
 }
-#endif /* TCPIP */
 
 // connect to a host
 void commconnect(char *host)
