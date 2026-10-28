@@ -33,6 +33,7 @@ void Vid_ControllerButtonUp(SDL_ControllerButtonEvent *event);
 void Vid_ControllerAdded(SDL_ControllerDeviceEvent *event);
 void Vid_ControllerRemoved(SDL_ControllerDeviceEvent *event);
 void Vid_ControllerInit(void);
+void Vid_ControllerAxisMotion(SDL_ControllerAxisEvent *event);
 
 struct palette {
 	char name[13]; // Up to 12 characters will display correctly on the menu
@@ -202,16 +203,25 @@ void Vid_Update(void)
 	// Make sure the pillarboxes are kept clear each frame.
 	SDL_RenderClear(renderer);
 
+#ifdef SOPWITH_PSP
+	SDL_Rect dst = {0, 0, 480, 272};
+	int h = SCR_HGHT + TouchAreaHeight();
+	if (480 * h > 272 * SCR_WDTH) {
+		dst.w = 272 * SCR_WDTH / h;
+		dst.x = (480 - dst.w) / 2;
+	} else {
+		dst.h = 480 * h / SCR_WDTH;
+		dst.y = (272 - dst.h) / 2;
+	}
+	SDL_RenderCopy(renderer, texture, NULL, &dst);
+#else
 	// Render this intermediate texture into the upscaled texture
 	// using "nearest" integer scaling.
 	SDL_SetRenderTarget(renderer, texture_upscaled);
 	SDL_RenderCopy(renderer, texture, NULL, NULL);
-
-	// Finally, render this upscaled texture to screen using linear scaling.
 	SDL_SetRenderTarget(renderer, NULL);
 	SDL_RenderCopy(renderer, texture_upscaled, NULL, NULL);
-
-	// Draw!
+#endif
 	SDL_RenderPresent(renderer);
 
 	SDL_LockSurface(screenbuf);
@@ -401,7 +411,7 @@ static void Vid_SetMode(void)
 	int n;
 	int w, h;
 	int flags = 0, renderer_flags = 0;
-	unsigned int rmask, gmask, bmask, amask;
+	Uint32 rmask, gmask, bmask, amask;
 	int bpp;
 
 	if (SDL_Init(SDL_INIT_VIDEO) < 0) {
@@ -410,6 +420,28 @@ static void Vid_SetMode(void)
 	}
 	srand(time(NULL));
 
+#ifdef SOPWITH_PSP
+	w = 480; h = 272;
+	if (window == NULL) window = SDL_CreateWindow(PACKAGE_STRING, 0, 0, w, h, SDL_WINDOW_SHOWN);
+	if (!window) ErrorExit("Failed to open SDL window: %s", SDL_GetError());
+	if (renderer == NULL) {
+		renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+		if (!renderer) renderer = SDL_CreateRenderer(window, -1, 0);
+	}
+	if (!renderer) ErrorExit("Failed to create SDL renderer: %s", SDL_GetError());
+	pixel_format = SDL_PIXELFORMAT_RGBA32;
+	for (n = 0; n < NUM_KEYS; ++n) keysdown[n] = 0;
+	SDL_ShowCursor(SDL_DISABLE);
+	if (argbbuffer) SDL_FreeSurface(argbbuffer);
+	argbbuffer = SDL_CreateRGBSurfaceWithFormat(0, SCR_WDTH, SCR_HGHT + TOUCH_AREA_HEIGHT, 32, pixel_format);
+	if (!argbbuffer) ErrorExit("Failed to create PSP framebuffer: %s", SDL_GetError());
+	if (texture) SDL_DestroyTexture(texture);
+	texture = SDL_CreateTexture(renderer, pixel_format, SDL_TEXTUREACCESS_STREAMING, SCR_WDTH, SCR_HGHT + TouchAreaHeight());
+	if (!texture) ErrorExit("Failed to create PSP texture: %s", SDL_GetError());
+	if (texture_upscaled) SDL_DestroyTexture(texture_upscaled);
+	texture_upscaled = NULL;
+	return;
+#else
 	GetWindowSize(&w, &h);
 
 	flags = SDL_WINDOW_RESIZABLE;
@@ -502,6 +534,7 @@ static void Vid_SetMode(void)
 
 	// Initially create the upscaled texture for rendering to screen
 	CreateUpscaledTexture(1);
+#endif
 }
 
 void Vid_Shutdown(void)
@@ -878,6 +911,10 @@ static void GetEvents(void)
 
 		case SDL_CONTROLLERBUTTONUP:
 			Vid_ControllerButtonUp(&event.cbutton);
+			break;
+
+		case SDL_CONTROLLERAXISMOTION:
+			Vid_ControllerAxisMotion(&event.caxis);
 			break;
 
 		case SDL_CONTROLLERDEVICEADDED:

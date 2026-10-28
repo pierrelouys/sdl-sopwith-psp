@@ -16,6 +16,9 @@
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef SOPWITH_PSP
+#include <SDL.h>
+#endif
 
 #include "timer.h"
 #include "pcsound.h"
@@ -40,8 +43,54 @@ static void ChangeKeyBinding(const struct menuitem *item)
 	const char *config_name = item->user_data;
 	int key;
 
-	Vid_ClearBuf();
+	opt = ConfOptionByName(config_name);
+	if (opt == NULL) return;
 
+#ifdef SOPWITH_PSP
+	if (!strncmp(config_name, "controller_", 11)) {
+		int button;
+		/* Enter a dedicated capture mode: the button used to open this
+		 * option must not also become the new binding or activate the menu. */
+		Vid_SetControllerCapture(1);
+		Vid_ClearBuf();
+		swcolor(3);
+		swposcur(5, 7);
+		swputs("Press a PSP button for:");
+		swcolor(2);
+		swposcur(8, 9);
+		swputs(item->label);
+		swcolor(1);
+		swposcur(1, 22);
+		swputs("Select - Cancel");
+		Vid_Update();
+		for (;;) {
+			Vid_GetKey(); /* pumps SDL events */
+			button = Vid_GetCapturedControllerButton();
+			if (button >= 0) {
+				if (button != SDL_CONTROLLER_BUTTON_BACK) {
+					*opt->value.i = button;
+					Vid_SetControllerBinding((enum gamekey)
+						((int *) opt->value.i - controller_bindings), button);
+					swsaveconf();
+				}
+				Vid_SetControllerCapture(0);
+				Vid_ClearControllerInput();
+				Vid_ControllerMenuKey();
+				return;
+			}
+			Timer_Sleep(20);
+			swsndupdate();
+			if (ctlbreak()) {
+				Vid_SetControllerCapture(0);
+				Vid_ClearControllerInput();
+				Vid_ControllerMenuKey();
+				return;
+			}
+		}
+	}
+#endif
+
+	Vid_ClearBuf();
 	swcolor(3);
 	swposcur(10, 5);
 	swputs("Press the new key for: ");
@@ -58,21 +107,10 @@ static void ChangeKeyBinding(const struct menuitem *item)
 
 	while ((key = Vid_GetKey()) == 0) {
 		Timer_Sleep(50);
-
 		swsndupdate();
-		if (ctlbreak()) {
-			return;
-		}
+		if (ctlbreak()) return;
 	}
-
-	if (!strcasecmp(Vid_KeyName(key), "Escape")) {
-		return;
-	}
-
-	opt = ConfOptionByName(config_name);
-	if (opt == NULL) {
-		return;
-	}
+	if (!strcasecmp(Vid_KeyName(key), "Escape")) return;
 	*opt->value.i = key;
 }
 
@@ -95,6 +133,11 @@ enum menu_action ToggleConfigOption(const struct menuitem *item)
 			*opt->value.i = (*opt->value.i + 1) % Vid_GetNumVideoPalettes();
 			Vid_SetVideoPalette(*opt->value.i);
 		}
+#ifdef SOPWITH_PSP
+		else if (!strncmp(opt->name, "controller_", 11)) {
+			ChangeKeyBinding(item);
+		}
+#endif
 		break;
 	case CONF_KEY:
 		ChangeKeyBinding(item);
@@ -132,8 +175,10 @@ void FullscreenBackground(void *_title)
 
 	swcolor(1);
 
+#ifndef SOPWITH_PSP
 	swposcur(1, 22);
 	swputs("   ESC - Exit Menu");
+#endif
 
 	swposcur(0, 5);
 }
@@ -161,6 +206,11 @@ static void DrawConfigOption(const struct menuitem *item)
 		if(!strcasecmp(opt->name, "conf_video_palette")) {
 			swputs(Vid_GetVideoPaletteName(*opt->value.i));
 		}
+#ifdef SOPWITH_PSP
+		else if (!strncmp(opt->name, "controller_", 11)) {
+			swputs(Vid_ControllerButtonNameByValue(*opt->value.i));
+		}
+#endif
 		break;
 	case CONF_KEY:
 		swputs(Vid_KeyName(*opt->value.i));
@@ -174,6 +224,50 @@ static void DrawMenu(const struct menu *menu, int selected)
 {
 	const struct menuitem *items = menu->items;
 	int i, y, keynum;
+
+#ifdef SOPWITH_PSP
+	int item_count = 0;
+	int first_row;
+
+	Vid_ClearBuf();
+	swposcur(0, 0);
+	if (menu->draw_background != NULL) {
+		menu->draw_background(menu->draw_background_data);
+	}
+
+	/* Keep the menu below the title artwork. Use the full menu area rather
+	 * than spending two rows on instructions that are obvious on PSP. */
+	for (i = 0; items[i].label != NULL; ++i) {
+		if (items[i].label[0] != '\0') ++item_count;
+	}
+	first_row = item_count > 8 ? 13 : 23 - item_count;
+
+	y = first_row;
+	for (i = 0; items[i].label != NULL; ++i) {
+		char buf[40];
+		int row;
+
+		if (items[i].label[0] == '\0') continue;
+		row = y++;
+
+		/* A single 8-pixel backing strip keeps each line readable without
+		 * obscuring the title/version/high-score area with a large panel.
+		 * Vid_Box uses bottom-origin coordinates and inclusive height. */
+		Vid_Box(0, SCR_HGHT - 1 - row * 8, SCR_WDTH, 7,
+		        i == selected ? 2 : 0);
+		snprintf(buf, sizeof(buf), "%c %.35s",
+		         i == selected ? '>' : ' ', items[i].label);
+		swcolor(3);
+		swposcur(1, row);
+		swputs(buf);
+		if (items[i].callback == ToggleConfigOption) {
+			DrawConfigOption(&items[i]);
+		}
+	}
+
+	Vid_Update();
+	return;
+#else
 	char buttons[32];
 	int num_buttons = 0;
 
@@ -239,6 +333,7 @@ static void DrawMenu(const struct menu *menu, int selected)
 	Vid_ShowTouchKeys(buttons);
 
 	Vid_Update();
+#endif /* SOPWITH_PSP */
 }
 
 static const struct menuitem *MenuItemForKey(const struct menu *menu,
@@ -377,6 +472,16 @@ enum menu_action RunMenu(const struct menu *menu)
 
 		if (!MenuKeypress(menu, &result)
 		 || !ControllerPress(menu, &result, &selected)) {
+#ifdef SOPWITH_PSP
+			/* Pause until the menu-confirming control is released so Cross
+			 * cannot immediately become the first acceleration input. */
+			while (Vid_ControllerInputHeld()) {
+				Vid_GetKey(); /* pump SDL button-up/axis-neutral events */
+				Timer_Sleep(10);
+				swsndupdate();
+			}
+			Vid_ClearControllerInput();
+#endif
 			return result;
 		}
 

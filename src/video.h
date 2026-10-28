@@ -143,5 +143,11 @@ extern void Vid_ShowTouchKeys(const char *keys);
 enum menukey Vid_ControllerMenuKey(void);
 bool Vid_HaveController(void);
 const char *Vid_ControllerButtonName(enum gamekey key);
+const char *Vid_ControllerButtonNameByValue(int button);
+int Vid_GetCapturedControllerButton(void);
+void Vid_SetControllerCapture(int enabled);
+void Vid_ClearControllerInput(void);
+bool Vid_ControllerInputHeld(void);
+void Vid_SetControllerBinding(enum gamekey key, int button);
 
 #endif
