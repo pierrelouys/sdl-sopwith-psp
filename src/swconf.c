@@ -268,16 +268,6 @@ void swsaveconf(void)
 }
 
 static const struct menuitem keys_menu_items[] = {
-#ifdef SOPWITH_PSP
-	CONFIG_OPTION("Accelerate",       "controller_accelerate"),
-	CONFIG_OPTION("Decelerate",       "controller_decelerate"),
-	CONFIG_OPTION("Pull up",          "controller_pullup"),
-	CONFIG_OPTION("Pull down",        "controller_pulldown"),
-	CONFIG_OPTION("Flip",             "controller_flip"),
-	CONFIG_OPTION("Fire machine gun", "controller_fire"),
-	CONFIG_OPTION("Drop bomb",        "controller_dropbomb"),
-	CONFIG_OPTION("Navigate home",    "controller_home"),
-#else
 	CONFIG_OPTION("Accelerate",       "key_accelerate"),
 	CONFIG_OPTION("Decelerate",       "key_decelerate"),
 	CONFIG_OPTION("Pull up",          "key_pullup"),
@@ -286,7 +276,6 @@ static const struct menuitem keys_menu_items[] = {
 	CONFIG_OPTION("Fire machine gun", "key_fire"),
 	CONFIG_OPTION("Drop bomb",        "key_dropbomb"),
 	CONFIG_OPTION("Navigate home",    "key_home"),
-#endif
 	{0,   NULL},
 };
 

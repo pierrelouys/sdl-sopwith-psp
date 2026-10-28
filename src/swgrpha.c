@@ -69,9 +69,7 @@ void swputsym(int x, int y, OBJECTS * ob)
 
 static void PrintHelp(void)
 {
-#ifdef SOPWITH_PSP
 	const char *name;
-#endif
 	char buf[64];
 	int i;
 	const struct {
@@ -113,18 +111,18 @@ static void PrintHelp(void)
 
 	swcolor(3);
 	for (i = 0; i < arrlen(items); i++) {
-#ifdef SOPWITH_PSP
-		name = Vid_ControllerButtonName(items[i].key);
-		snprintf(buf, sizeof(buf), "%-11s- %s", items[i].name,
-		         name != NULL ? name : "Unassigned");
-#else
 		snprintf(buf, sizeof(buf), "%-11s- %s",
-		         items[i].name, Vid_KeyName(keybindings[items[i].key]));
-#endif
+		        items[i].name, Vid_KeyName(keybindings[items[i].key]));
 		swposcur(1, i + 3);
 		swputs(buf);
+		if (Vid_HaveController()) {
+			name = Vid_ControllerButtonName(items[i].key);
+			if (name != NULL) {
+				swposcur(21, i + 3);
+				swputs(name);
+			}
+		}
 	}
-#ifndef SOPWITH_PSP
 	snprintf(buf, sizeof(buf), "%-11s- %s", "Restart", "Ctrl-R");
 	swposcur(1, i + 3);
 	swputs(buf);
@@ -133,7 +131,6 @@ static void PrintHelp(void)
 	snprintf(buf, sizeof(buf), "%-11s- %s", "End Game", "Ctrl-Q");
 	swposcur(1, i + 3);
 	swputs(buf);
-#endif
 }
 
 void swdisp(void)
