@@ -11,8 +11,52 @@
 //
 #include <SDL.h>
 #include "swmain.h"
+#include "psp_stats.h"
+
+#ifdef SOPWITH_PSP
+#include <pspkernel.h>
+
+// Set by the exit callback; polled by the event loop in sdl/video.c, which
+// then shuts the game down cleanly. Works in the menus and in the game.
+volatile int psp_exit_requested = 0;
+
+// Runs in the callback thread when the HOME button -> "Exit Game" is chosen.
+static int PspExitCallback(int arg1, int arg2, void *common)
+{
+    psp_exit_requested = 1;
+
+    // The main thread normally notices the flag within a frame and exits
+    // itself. If it is stuck (e.g. loading), force the exit anyway: the SDK
+    // notes the PSP may crash if the callback never calls sceKernelExitGame.
+    sceKernelDelayThread(1500 * 1000);
+    sceKernelExitGame();
+    return 0;
+}
+
+static int PspCallbackThread(SceSize args, void *argp)
+{
+    int cbid = sceKernelCreateCallback("Exit Callback", PspExitCallback, NULL);
+    sceKernelRegisterExitCallback(cbid);
+    sceKernelSleepThreadCB();
+    return 0;
+}
+
+static void PspSetupExitCallback(void)
+{
+    int thid = sceKernelCreateThread("exit_callback_thread", PspCallbackThread,
+                                     0x11, 0xFA0, 0, NULL);
+    if (thid >= 0) {
+        sceKernelStartThread(thid, 0, NULL);
+    }
+}
+#endif
 
 int main(int argc, char *argv[])
 {
+#ifdef SOPWITH_PSP
+    PspSetupExitCallback();
+#endif
+    // Measure the heap before SDL or the game allocate anything.
+    PspStats_Init();
     return swmain(argc, argv);
 }

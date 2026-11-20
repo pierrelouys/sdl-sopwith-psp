@@ -29,6 +29,7 @@ extern void initsound(OBJECTS *obp, int type);
 extern void stopsound(OBJECTS *ob);
 extern void soundoff(void);
 extern void swsndupdate(void);
+extern void swsndresync(void);
 
 extern OBJECTS *ob;
 extern unsigned freq;

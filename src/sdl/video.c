@@ -23,6 +23,8 @@
 
 #include "video.h"
 #include "sw.h"
+#include "psp_stats.h"
+#include "swend.h"
 #include "swinit.h"
 #include "swmain.h"
 
@@ -189,6 +191,7 @@ void Vid_Update(void)
 		Vid_Init();
 	}
 
+	PspStats_Frame();
 	SDL_UnlockSurface(screenbuf);
 
 	if (touch_area_enabled) {
@@ -859,11 +862,27 @@ static void FingerMove(SDL_TouchFingerEvent *ev)
 	}
 }
 
+#ifdef SOPWITH_PSP
+// Set from the PSP Home-button exit callback thread (see sdl/main.c).
+extern volatile int psp_exit_requested;
+#endif
+
 static void GetEvents(void)
 {
 	SDL_Event event;
 	bool need_redraw = false;
 	int i;
+
+	// Once-a-second FPS / free memory log (runs in menus and in game).
+	PspStats_Poll();
+
+#ifdef SOPWITH_PSP
+	// Home button: every menu and game loop pumps events through here, so
+	// this one check covers both. swend() silences sound and calls exit(0).
+	if (psp_exit_requested) {
+		swend(NULL, false);
+	}
+#endif
 
 	while (SDL_PollEvent(&event)) {
 		switch (event.type) {
@@ -886,6 +905,10 @@ static void GetEvents(void)
 				fake.scancode = SDL_SCANCODE_UNKNOWN;
 				InputBufferPush(fake);
 			}
+			break;
+
+		case SDL_QUIT:
+			exit(0);
 			break;
 
 		case SDL_WINDOWEVENT:

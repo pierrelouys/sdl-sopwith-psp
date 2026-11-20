@@ -570,6 +570,13 @@ void initsound(OBJECTS *ob, int type)
 
 static int lastclock = 0;
 
+// Forget the elapsed wall-clock time (used after a pause) so the sound
+// timer does not try to catch up on every tick that passed meanwhile.
+void swsndresync(void)
+{
+	lastclock = 0;
+}
+
 void swsndupdate(void)
 {
 	int thisclock = Timer_GetMS();

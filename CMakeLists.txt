@@ -13,7 +13,7 @@ set(SOPWITH_COMMON
     src/swmove.c src/swobject.c src/swsplat.c src/swstbar.c src/swsymbol.c
     src/swtext.c src/swtitle.c src/hiscore.c src/tcpcomm.c src/touch_area.c
     src/video.c src/yocton.c)
-set(SOPWITH_SDL src/sdl/video.c src/sdl/pcsound.c src/sdl/timer.c
+set(SOPWITH_SDL src/sdl/video.c src/sdl/psp_stats.c src/sdl/pcsound.c src/sdl/timer.c
     src/sdl/controller.c src/sdl/main.c)
 
 add_executable(sopwith ${SOPWITH_COMMON} ${SOPWITH_SDL})

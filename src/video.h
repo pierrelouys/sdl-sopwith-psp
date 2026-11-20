@@ -52,6 +52,8 @@ enum menukey {
 #define KEYDOWN_WAS_PRESSED  (1 << 1)
 #define KEYDOWN_TOUCH        (1 << 2)
 #define KEYDOWN_GAMEPAD      (1 << 3)
+#define KEYDOWN_ANALOG       (1 << 4)  // analog stick throttle (own bit so it
+                                       // never clobbers a held button)
 
 extern int keysdown[NUM_KEYS];
 extern int keybindings[NUM_KEYS];
@@ -84,6 +86,9 @@ extern int Vid_GetKey(void);
 extern int Vid_GetChar(void);
 extern int Vid_GetGameKeys(void);
 extern const char *Vid_KeyName(int key);
+
+// Returns true once per press of the pause button (gamepad Start).
+extern bool Vid_PausePressed(void);
 
 // In text input mode, characters returned from Vid_GetChar() are "fully
 // baked" - with shifting applied etc. Text input mode also pops up the

@@ -23,7 +23,9 @@
 #include "swmain.h"
 #include "swmove.h"
 #include "swsound.h"
+#include "swtext.h"
 #include "swtitle.h"
+#include "psp_stats.h"
 
 // sdh 28/10/2001: game options
 
@@ -166,6 +168,33 @@ static void DumpCmds(void)
 }
 #endif
 
+// Freeze the game until the pause button is pressed again. Pressing Home
+// still exits: the PSP exit callback is polled from Vid_GetKey().
+static void PauseGame(void)
+{
+	int row;
+
+	sound(0, 0, NULL);
+	swsound();
+
+	// The last frame is still in the video buffer; darken a strip of it
+	// so the text is readable, then draw the pause message on top.
+	for (row = 8; row <= 11; ++row) {
+		Vid_Box(11 * 8, SCR_HGHT - row * 8 - 1, 18 * 8, 7, 0);
+	}
+	swcolor(3);
+	swposcur(17, 8);
+	swputs("PAUSED");
+	swcolor(2);
+	swposcur(13, 10);
+	swputs("Start - Resume");
+	Vid_Update();
+
+	while (!Vid_PausePressed()) {
+		Timer_Sleep(20);
+	}
+}
+
 int swmain(int argc, char *argv[])
 {
 	int nexttic;
@@ -185,12 +214,23 @@ restart:
 	nexttic = Timer_GetMS();
 	skip_time = 0;
 
+	// Discard a Start press left over from the menus.
+	Vid_PausePressed();
+
 	for (;;) {
 		int nowtime;
 
 		/* Sure, goto is bad, but this used to be a longjmp! */
 		if (restart_flag) {
 			goto restart;
+		}
+
+		// Start pauses (single player only; a network game can't stop).
+		if (Vid_PausePressed() && playmode != PLAYMODE_ASYNCH) {
+			PauseGame();
+			nexttic = Timer_GetMS();
+			skip_time = 0;
+			swsndresync();
 		}
 
 		/* generate a new move command periodically
@@ -226,6 +266,7 @@ restart:
 			CalculateLag();
 			//DumpCmds();
 			swmove();
+			PspStats_Tick();
 			swdisp();
 			swcollsn();
 			swsound();

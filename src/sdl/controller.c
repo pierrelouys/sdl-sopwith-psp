@@ -24,11 +24,11 @@ int controller_bindings[NUM_KEYS] = {
 	SDL_CONTROLLER_BUTTON_Y,              // KEY_FLIP (PSP Triangle)
 	SDL_CONTROLLER_BUTTON_LEFTSHOULDER,   // KEY_BOMB (PSP L)
 	SDL_CONTROLLER_BUTTON_RIGHTSHOULDER,  // KEY_FIRE
-	SDL_CONTROLLER_BUTTON_START,          // KEY_HOME
+	SDL_CONTROLLER_BUTTON_BACK,           // KEY_HOME (PSP Select; Start is pause)
 	SDL_CONTROLLER_BUTTON_INVALID,        // KEY_MISSILE
 	SDL_CONTROLLER_BUTTON_INVALID,        // KEY_STARBURST
 	SDL_CONTROLLER_BUTTON_A,              // KEY_ACCEL (PSP Cross)
-	SDL_CONTROLLER_BUTTON_B,              // KEY_DECEL
+	SDL_CONTROLLER_BUTTON_X,              // KEY_DECEL (PSP Square)
 	SDL_CONTROLLER_BUTTON_INVALID,        // KEY_SOUND
 };
 
@@ -38,6 +38,7 @@ static enum menukey last_menukey = MENUKEY_NONE;
 static SDL_GameController *controller = NULL;
 static SDL_Joystick *psp_joystick = NULL;
 static SDL_JoystickID controller_id;
+static int pause_requested;
 static int captured_controller_button = -1;
 static int controller_capture_active;
 static int controller_capture_armed;
@@ -129,13 +130,16 @@ static void CheckForMenuKeypress(SDL_ControllerButtonEvent *event)
 	}
 }
 
-static int analog_flip_active;
+/* Left stick:
+ *   up / down     - pitch, same as the D-pad (unchanged)
+ *   right / left  - accelerate / decelerate (the plane flies to the right)
+ * Horizontal deflection never flips the plane; Triangle does that. */
+static int analog_throttle;  /* +1 accelerating, -1 decelerating, 0 neutral */
 
 static void ApplyAnalogGameInput(int axis, int value)
 {
-	/* Sopwith's pitch controls are digital keys; drive them from the PSP
-	 * stick while preserving the game's existing key handling. */
 	if (axis == 1) {
+		/* Vertical: pitch, exactly as before. */
 		if (value < -12000) {
 			keysdown[KEY_PULLDOWN] |= KEYDOWN_GAMEPAD | KEYDOWN_WAS_PRESSED;
 			keysdown[KEY_PULLUP] &= ~KEYDOWN_GAMEPAD;
@@ -147,16 +151,30 @@ static void ApplyAnalogGameInput(int axis, int value)
 			keysdown[KEY_PULLDOWN] &= ~KEYDOWN_GAMEPAD;
 		}
 	} else if (axis == 0) {
-		/* Horizontal deflection triggers the game's flip-direction action
-		 * once per deflection, not continuously every axis event. */
-		if (value < -16000 || value > 16000) {
-			if (!analog_flip_active) {
-				keysdown[KEY_FLIP] |= KEYDOWN_GAMEPAD | KEYDOWN_WAS_PRESSED;
-				analog_flip_active = 1;
-			}
+		/* Horizontal: throttle. Own key bit so it never clobbers a held
+		 * button (Cross also accelerates, Square decelerates). */
+		int state;
+
+		if (value > 12000) {
+			state = 1;
+		} else if (value < -12000) {
+			state = -1;
 		} else {
-			keysdown[KEY_FLIP] &= ~KEYDOWN_GAMEPAD;
-			analog_flip_active = 0;
+			state = 0;
+		}
+		if (state == analog_throttle) {
+			return;
+		}
+		if (analog_throttle == 1) {
+			keysdown[KEY_ACCEL] &= ~KEYDOWN_ANALOG;
+		} else if (analog_throttle == -1) {
+			keysdown[KEY_DECEL] &= ~KEYDOWN_ANALOG;
+		}
+		analog_throttle = state;
+		if (state == 1) {
+			keysdown[KEY_ACCEL] |= KEYDOWN_ANALOG | KEYDOWN_WAS_PRESSED;
+		} else if (state == -1) {
+			keysdown[KEY_DECEL] |= KEYDOWN_ANALOG | KEYDOWN_WAS_PRESSED;
 		}
 	}
 }
@@ -179,9 +197,10 @@ void Vid_ControllerAxisMotion(SDL_ControllerAxisEvent *event)
 		if (event->value < -12000) last_menukey = MENUKEY_UP;
 		else if (event->value > 12000) last_menukey = MENUKEY_DOWN;
 	}
-	if (event->axis == SDL_CONTROLLER_AXIS_LEFTX ||
-	    event->axis == SDL_CONTROLLER_AXIS_LEFTY) {
-		ApplyAnalogGameInput(event->axis, event->value);
+	if (event->axis == SDL_CONTROLLER_AXIS_LEFTX) {
+		ApplyAnalogGameInput(0, event->value);
+	} else if (event->axis == SDL_CONTROLLER_AXIS_LEFTY) {
+		ApplyAnalogGameInput(1, event->value);
 	}
 }
 
@@ -204,6 +223,9 @@ void Vid_ControllerButtonDown(SDL_ControllerButtonEvent *event)
 		return;
 	}
 	captured_controller_button = event->button;
+	if (event->button == SDL_CONTROLLER_BUTTON_START) {
+		pause_requested = 1;
+	}
 	CheckForMenuKeypress(event);
 	gamekey = button_to_key[event->button];
 	if (gamekey != KEY_UNKNOWN) {
@@ -296,6 +318,14 @@ void Vid_ControllerInit(void)
 	RecalculateButtonMapping();
 }
 
+/* Raw PSP button index -> game key: Triangle=b0, Circle=b1, Cross=b2,
+ * Square=b3, L=b4, R=b5, Select=b6, Start=b7. Square decelerates, Select
+ * flies home, Start is handled as pause (pause_requested), not a game key. */
+static const int raw_button_key[] = {
+	KEY_FLIP, KEY_UNKNOWN, KEY_ACCEL, KEY_DECEL,
+	KEY_BOMB, KEY_FIRE, KEY_HOME, KEY_UNKNOWN
+};
+
 // Fallback for SDL PSP ports that report the built-in buttons as raw joystick events.
 void Vid_JoystickButtonDown(SDL_JoyButtonEvent *event)
 {
@@ -323,14 +353,11 @@ void Vid_JoystickButtonDown(SDL_JoyButtonEvent *event)
 	/* SDL2's built-in PSP mapping: Y=b0 (Triangle), B=b1 (Circle),
 	 * A=b2 (Cross), X=b3 (Square), L=b4, R=b5, Select=b6, Start=b7.
 	 * The D-pad is a hat, not buttons 2 and 4. */
-	static const int map[] = {
-		KEY_FLIP, KEY_DECEL, KEY_ACCEL, KEY_BOMB,
-		KEY_BOMB, KEY_FIRE, KEY_UNKNOWN, KEY_HOME
-	};
 	int key;
-	if (event->button >= sizeof(map) / sizeof(map[0])) return;
-	key = map[event->button];
+	if (event->button >= sizeof(raw_button_key) / sizeof(raw_button_key[0])) return;
+	key = raw_button_key[event->button];
 	if (key != KEY_UNKNOWN) keysdown[key] |= KEYDOWN_GAMEPAD | KEYDOWN_WAS_PRESSED;
+	if (event->button == 7) pause_requested = 1; /* Start */
 	switch (event->button) {
 	case 1: case 6: last_menukey = MENUKEY_BACK; break;  /* Circle / Select */
 	case 2: case 7: last_menukey = MENUKEY_START; break; /* Cross / Start */
@@ -349,13 +376,9 @@ void Vid_JoystickButtonUp(SDL_JoyButtonEvent *event)
 		if (ControllerInputReleased()) controller_capture_armed = 1;
 		return;
 	}
-	static const int map[] = {
-		KEY_FLIP, KEY_DECEL, KEY_ACCEL, KEY_BOMB,
-		KEY_BOMB, KEY_FIRE, KEY_UNKNOWN, KEY_HOME
-	};
 	int key;
-	if (event->button >= sizeof(map) / sizeof(map[0])) return;
-	key = map[event->button];
+	if (event->button >= sizeof(raw_button_key) / sizeof(raw_button_key[0])) return;
+	key = raw_button_key[event->button];
 	if (key != KEY_UNKNOWN) keysdown[key] &= ~KEYDOWN_GAMEPAD;
 }
 
@@ -423,6 +446,15 @@ enum menukey Vid_ControllerMenuKey(void)
 {
 	enum menukey result = last_menukey;
 	last_menukey = MENUKEY_NONE;
+	return result;
+}
+
+bool Vid_PausePressed(void)
+{
+	bool result;
+	Vid_GetKey(); /* pump SDL events so button presses are seen */
+	result = pause_requested != 0;
+	pause_requested = 0;
 	return result;
 }
 
@@ -516,11 +548,12 @@ void Vid_ClearControllerInput(void)
 	}
 	suppressed_raw_joystick_hat = raw_joystick_hat != SDL_HAT_CENTERED;
 	for (i = 0; i < NUM_KEYS; ++i) {
-		keysdown[i] &= ~(KEYDOWN_GAMEPAD | KEYDOWN_WAS_PRESSED);
+		keysdown[i] &= ~(KEYDOWN_GAMEPAD | KEYDOWN_ANALOG | KEYDOWN_WAS_PRESSED);
 	}
 	last_menukey = MENUKEY_NONE;
 	captured_controller_button = -1;
-	analog_flip_active = 0;
+	analog_throttle = 0;
+	pause_requested = 0;
 }
 
 void Vid_SetControllerBinding(enum gamekey key, int button)
