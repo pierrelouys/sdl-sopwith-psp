@@ -1,0 +1,211 @@
+#!/usr/bin/env bash
+# Build SDL Sopwith as a PSPLINK-loadable PRX, stage its resources on host0:/,
+# launch it through PSPLINK, and follow sopwith.log on the host.
+#
+#   tools/psplink/run.sh               build, stage, launch, follow log
+#   tools/psplink/run.sh --build-only  build and stage only
+#   PSPDEV=/path/to/pspdev JOBS=4 PSPLINK_PORT=10000 USBHOSTFS_SUDO=auto
+set -euo pipefail
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd -P)"
+MODE="${1:---push}"
+PORT="${PSPLINK_PORT:-10000}"
+JOBS="${JOBS:-$(nproc)}"
+HOST_DIR="${PSPLINK_HOST_DIR:-$ROOT/dist/psplink}"
+RUNTIME_DIR="$ROOT/maps"
+BUILD_DIR="$ROOT/build-psp"
+APP_PRX="sopwith.prx"
+APP_ELF="sopwith.elf"
+APP_LOG="$HOST_DIR/sopwith.log"
+
+say()  { printf '\033[1;34m[psplink]\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m[warn]\033[0m %s\n' "$*" >&2; }
+die()  { printf '\033[1;31m[error]\033[0m %s\n' "$*" >&2; exit 1; }
+
+# WSL2 USB/IP helper. Keep attach-psp-wsl.ps1 alongside this script.
+# shellcheck source=tools/psplink/wsl-usb.sh
+source "$SCRIPT_DIR/wsl-usb.sh"
+
+case "$MODE" in
+  --run|--push|--build-only) ;;
+  *) die "Usage: $0 [--run|--push|--build-only]" ;;
+esac
+[[ "$PORT" =~ ^[0-9]{1,5}$ ]] && (( PORT >= 1 && PORT <= 65535 )) || die "Invalid PSPLINK_PORT: $PORT"
+[[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || die "Invalid JOBS: $JOBS"
+
+# Resolve PSPDEV without requiring a shell profile edit.
+if [[ -z "${PSPDEV:-}" ]]; then
+  for candidate in "${HOME:-}/pspdev" "/home/${USER:-}/pspdev" "/usr/local/pspdev" "/opt/pspdev"; do
+    if [[ -n "$candidate" && -x "$candidate/bin/psp-gcc" ]]; then
+      PSPDEV="$candidate"
+      break
+    fi
+  done
+fi
+if [[ -z "${PSPDEV:-}" ]]; then
+  PSP_TOOL="$(command -v psp-gcc || command -v psp-config || true)"
+  if [[ -n "$PSP_TOOL" ]]; then
+    PSPDEV="$(cd -- "$(dirname -- "$PSP_TOOL")/.." && pwd -P)"
+  fi
+fi
+if [[ -n "${PSPDEV:-}" && -d "$PSPDEV" ]]; then
+  PSPDEV="$(cd -- "$PSPDEV" && pwd -P)"
+  export PSPDEV
+  export PATH="$PSPDEV/bin:$PATH"
+else
+  die "Could not find PSPDEV. Set PSPDEV or install it under ~/pspdev, /usr/local/pspdev, or /opt/pspdev."
+fi
+
+for tool in cmake psp-gcc psp-config psp-prxgen psp-fixup-imports; do
+  command -v "$tool" >/dev/null 2>&1 || die "$tool not found. Check PSPDEV=$PSPDEV and PATH."
+done
+
+say "Building SDL Sopwith with PSPSDK PRX linker settings"
+# BUILD_PRX=ON selects the SDK PRX linker script for the ELF. The ELF is then
+# converted into a PRX for PSPLINK.
+cmake -S "$ROOT" -B "$BUILD_DIR" \
+    -DCMAKE_TOOLCHAIN_FILE="$PSPDEV/psp/share/pspdev.cmake" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DPSP=ON \
+    -DBUILD_PRX=ON
+cmake --build "$BUILD_DIR" --parallel "$(nproc)"
+BUILT_ELF="$BUILD_DIR/sopwith"
+BUILT_PRX="$BUILD_DIR/$APP_PRX"
+[[ -s "$BUILT_ELF" ]] || die "Sopwith ELF was not produced: $BUILT_ELF"
+psp-prxgen "$BUILT_ELF" "$BUILT_PRX"
+[[ -s "$BUILT_PRX" ]] || die "PSPLINK PRX was not produced: $BUILT_PRX"
+[[ -d "$RUNTIME_DIR" ]] || die "Runtime resources were not produced: $RUNTIME_DIR"
+
+# host0:/ is the usbhostfs working directory. Retain the PowerShell/WSL helpers.
+mkdir -p "$HOST_DIR/maps"
+cp -a "$RUNTIME_DIR/." "$HOST_DIR/maps/"
+cp "$BUILT_PRX" "$HOST_DIR/$APP_PRX"
+cp "$BUILT_ELF" "$HOST_DIR/$APP_ELF" # unstripped ELF for PSPLink/GDB symbols
+
+say "Staged host0:/ files in $HOST_DIR"
+ls -lh "$HOST_DIR/$APP_PRX" "$HOST_DIR/$APP_ELF"
+if [[ "$MODE" == "--build-only" ]]; then
+  say "Build-only requested; staged output is $HOST_DIR"
+  exit 0
+fi
+
+USBHOSTFS="$(command -v usbhostfs_pc || true)"
+PSPSH="$(command -v pspsh || true)"
+[[ -n "$USBHOSTFS" ]] || die "usbhostfs_pc not found in PSPDEV/bin or PATH."
+[[ -n "$PSPSH" ]] || die "pspsh not found in PSPDEV/bin or PATH."
+command -v timeout >/dev/null 2>&1 || die "timeout command not found."
+command -v tail >/dev/null 2>&1 || die "tail command not found."
+
+if is_wsl; then ensure_wsl_psp_attached; fi
+
+# Resolve the PSP's USBFS node so sudo is requested only when the current
+# user cannot open that exact device. This also works for usbipd's WSL device.
+psp_usb_device_node() {
+  local sysfs_root="${PSP_USB_SYSFS_ROOT:-/sys/bus/usb/devices}"
+  local device_root="${PSP_USB_DEVICE_ROOT:-/dev/bus/usb}"
+  local dev vendor product busnum devnum node
+  [[ -d "$sysfs_root" ]] || return 1
+  for dev in "$sysfs_root"/*; do
+    [[ -r "$dev/idVendor" && -r "$dev/idProduct" ]] || continue
+    vendor="$(tr '[:upper:]' '[:lower:]' < "$dev/idVendor" | tr -d '[:space:]')"
+    product="$(tr '[:upper:]' '[:lower:]' < "$dev/idProduct" | tr -d '[:space:]')"
+    [[ "$vendor:$product" == "054c:01c9" ]] || continue
+    busnum="$(cat "$dev/busnum" 2>/dev/null || true)"
+    devnum="$(cat "$dev/devnum" 2>/dev/null || true)"
+    [[ "$busnum" =~ ^[0-9]+$ && "$devnum" =~ ^[0-9]+$ ]] || continue
+    node="$(printf '%s/%03d/%03d' "$device_root" "$((10#$busnum))" "$((10#$devnum))")"
+    [[ -e "$node" ]] && { printf '%s\n' "$node"; return 0; }
+  done
+  return 1
+}
+
+choose_usbhostfs_privilege() {
+  local node=""
+  USBHOSTFS_SUDO_ARGS=()
+
+  if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
+    say "Already running as root; usbhostfs_pc does not need sudo."
+    return 0
+  fi
+
+  case "${USBHOSTFS_SUDO:-auto}" in
+    auto)
+      node="$(psp_usb_device_node || true)"
+      [[ -n "$node" ]] || die "PSP USB device 054c:01c9 is not visible in Linux USBFS; cannot start usbhostfs_pc."
+      if [[ -r "$node" && -w "$node" ]]; then
+        say "PSP USB node $node is accessible; no sudo needed."
+        return 0
+      fi
+      say "PSP USB node $node is not accessible to this user; requesting sudo for usbhostfs_pc."
+      ;;
+    1|yes|true)
+      say "USBHOSTFS_SUDO forces sudo for usbhostfs_pc."
+      ;;
+    0|no|false)
+      say "USBHOSTFS_SUDO disables sudo; using current USB permissions."
+      return 0
+      ;;
+    *)
+      die "USBHOSTFS_SUDO must be auto, 0, or 1."
+      ;;
+  esac
+
+  command -v sudo >/dev/null 2>&1 || die "sudo is required for USB access. Install the udev rule with $SCRIPT_DIR/install-udev-rule.sh or run as root."
+  sudo -v
+  USBHOSTFS_SUDO_ARGS=(sudo)
+}
+
+psp_usb_device_node >/dev/null || die "PSP Type-B USB interface 054c:01c9 is not visible to Linux. On WSL, check usbipd attach; otherwise reconnect the PSP in PSPLINK USB mode."
+choose_usbhostfs_privilege
+
+HOSTFS_LOG="$HOST_DIR/usbhostfs.log"
+touch "$APP_LOG"
+: > "$APP_LOG"
+
+say "Starting usbhostfs_pc on port $PORT (host0:/ = $HOST_DIR)"
+( cd "$HOST_DIR" && exec "${USBHOSTFS_SUDO_ARGS[@]}" "$USBHOSTFS" -v -b "$PORT" ) >"$HOSTFS_LOG" 2>&1 &
+HOSTFS_PID=$!
+LOG_TAIL_PID=""
+cleanup() {
+  if [[ -n "$LOG_TAIL_PID" ]]; then
+    kill "$LOG_TAIL_PID" 2>/dev/null || true
+    wait "$LOG_TAIL_PID" 2>/dev/null || true
+  fi
+  kill "$HOSTFS_PID" 2>/dev/null || true
+  wait "$HOSTFS_PID" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+say "Waiting for PSPLINK; start PSPLINK on the PSP and connect USB."
+CONNECTED=0
+for _ in $(seq 1 60); do
+  if ! kill -0 "$HOSTFS_PID" 2>/dev/null; then
+    cat "$HOSTFS_LOG" >&2 || true
+    die "usbhostfs_pc exited before PSPLINK connected."
+  fi
+  if timeout 3 "$PSPSH" -p "$PORT" -e "modlist" >/dev/null 2>&1; then
+    CONNECTED=1
+    break
+  fi
+  sleep 1
+done
+[[ "$CONNECTED" == 1 ]] || {
+  cat "$HOSTFS_LOG" >&2 || true
+  die "PSPLINK did not answer on port $PORT. Check USB passthrough and the PSPLINK app."
+}
+
+say "Loading SDL Sopwith through PSPLINK: host0:/$APP_PRX"
+LOAD_OUTPUT="$("$PSPSH" -p "$PORT" -e "ldstart host0:/$APP_PRX" 2>&1 || true)"
+printf '%s\n' "$LOAD_OUTPUT"
+if grep -qiE '(^|[^[:alpha:]])(error|fail(ed|ure)?)([^[:alpha:]]|$)' <<<"$LOAD_OUTPUT"; then
+  "$PSPSH" -p "$PORT" -e "modlist" 2>&1 || true
+  die "PSPLINK reported a module load failure. See the output above."
+fi
+
+say "SDL Sopwith launch requested. Its diagnostics are host0:/sopwith.log."
+say "Maps are at host0:/maps/; the unstripped ELF is beside the PRX."
+say "Following sopwith.log. Keep this terminal open while SDL Sopwith uses host0:/"
+tail -n +1 -F "$APP_LOG" &
+LOG_TAIL_PID=$!
+while kill -0 "$HOSTFS_PID" 2>/dev/null; do sleep 1; done

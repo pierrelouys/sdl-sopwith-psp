@@ -25,5 +25,9 @@ configure_file(${CMAKE_CURRENT_SOURCE_DIR}/psp-config.h.in ${CMAKE_CURRENT_BINAR
 
 if(PSP)
     target_compile_definitions(sopwith PRIVATE SOPWITH_PSP=1)
-    create_pbp_file(TARGET sopwith TITLE "SDL Sopwith" VERSION 01.00)
+    if(BUILD_PRX)
+        create_pbp_file(TARGET sopwith TITLE "SDL Sopwith" VERSION 01.00 BUILD_PRX)
+    else()
+        create_pbp_file(TARGET sopwith TITLE "SDL Sopwith" VERSION 01.00)
+    endif()
 endif()
