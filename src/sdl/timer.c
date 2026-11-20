@@ -17,6 +17,7 @@
 
 #include <SDL.h>
 #include "sw.h"
+#include "psp_stats.h"
 
 int Timer_GetMS(void)
 {
@@ -25,7 +26,10 @@ int Timer_GetMS(void)
 
 void Timer_Sleep(int usec)
 {
+	unsigned int prev = PspStats_Enter(PSTAT_SLEEP);
+
 	SDL_Delay(usec);
+	PspStats_Leave(prev);
 }
 
 static void Timer_Shutdown(void)

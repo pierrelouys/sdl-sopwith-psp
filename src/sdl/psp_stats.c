@@ -17,9 +17,11 @@
  * again (a few milliseconds). After that a sample is just mallinfo() plus
  * sbrk(0).
  *
- * Every second PspStats_Poll() (called from the SDL event pump, so it runs in
- * the menus and in the game) emits one line. FPS is the number of
- * Vid_Update() frames presented per second; "tics" is the number of game
+ * Every 3 seconds PspStats_Poll() (called from the SDL event pump, so it runs in
+ * the menus and in the game) emits one line: timestamp, average FPS, then the
+ * average ms/frame of every cost center (see enum pspstat_phase; exclusive,
+ * they add up to total = 1000/fps), then game tics/s and memory. FPS is the
+ * number of Vid_Update() frames presented per second; "tics" is the number of game
  * simulation steps per second (the game targets 10).
  *
  * Each line goes to three places, each opened and written with sceIo so it
@@ -50,7 +52,7 @@
 #include <pspkernel.h>
 
 #define MIB (1024U * 1024U)
-#define PERIOD_US 1000000U
+#define PERIOD_US 3000000U
 #define LOG_NAME "sopwith-stats.log"
 
 struct ram_status {
@@ -69,6 +71,24 @@ static int g_started;
 static unsigned int g_last_us;
 static uint64_t g_uptime_us;
 static unsigned int g_frames, g_tics;
+static uint64_t g_phase_us[PSTAT_NUM];
+static unsigned int g_cur_phase;
+static unsigned int g_mark_us;
+
+static const char *const phase_names[PSTAT_NUM] = {
+	"other", "move", "disp", "coll", "sound", "input",
+	"blit", "upload", "draw", "present", "sleep", "log"
+};
+
+/* Charge the time since the last switch to the current cost center. */
+static unsigned int charge(void)
+{
+	unsigned int now = sceKernelGetSystemTimeLow();
+
+	g_phase_us[g_cur_phase] += now - g_mark_us;
+	g_mark_us = now;
+	return now;
+}
 
 /* Find where the heap block ends. Blocks are chained through their own first
  * word so no array has to be allocated while the heap is being filled. */
@@ -167,6 +187,7 @@ void PspStats_Init(void)
 	g_host_fd = sceIoOpen("host0:/sopwith.log",
 	                      PSP_O_WRONLY | PSP_O_CREAT | PSP_O_APPEND, 0777);
 	g_heap_ok = calibrate_heap_end() == 0;
+	g_mark_us = sceKernelGetSystemTimeLow();
 	atexit(PspStats_Shutdown);
 
 	snprintf(line, sizeof(line),
@@ -188,54 +209,244 @@ void PspStats_Tick(void)
 	g_tics++;
 }
 
+/* ---- audio thread accounting (written by the audio thread only) ---- */
+static volatile unsigned int g_au_phase[PSTAT_NUM]; /* us, by interrupted phase */
+static volatile unsigned int g_au_sync, g_au_synth, g_au_filter, g_au_total;
+static volatile unsigned int g_au_calls;
+static unsigned int g_au_phase_prev[PSTAT_NUM];
+static unsigned int g_au_sync_prev, g_au_synth_prev, g_au_filter_prev;
+static unsigned int g_au_total_prev, g_au_calls_prev;
+
+unsigned PspStats_Now(void)
+{
+	return sceKernelGetSystemTimeLow();
+}
+
+unsigned PspStats_CurPhase(void)
+{
+	return g_cur_phase;
+}
+
+void PspStats_AudioAdd(unsigned phase, unsigned sync_us, unsigned synth_us,
+                       unsigned filter_us, unsigned total_us)
+{
+	if (phase >= PSTAT_NUM)
+		phase = PSTAT_OTHER;
+	g_au_phase[phase] += total_us;
+	g_au_sync += sync_us;
+	g_au_synth += synth_us;
+	g_au_filter += filter_us;
+	g_au_total += total_us;
+	g_au_calls++;
+}
+
+/* ---- per-thread CPU time of every thread in the process ---- */
+#define MAX_THR 48
+struct thr_prev { SceUID id; unsigned int low; };
+struct thr_cur { char name[20]; unsigned int us; };
+static struct thr_prev g_thr_prev[MAX_THR];
+
+static int sample_threads(struct thr_cur *out, int max)
+{
+	SceUID ids[MAX_THR];
+	struct thr_prev next[MAX_THR];
+	int count = 0, nn = 0, n = 0, i, j, k;
+
+	memset(next, 0, sizeof(next));
+	if (sceKernelGetThreadmanIdList(SCE_KERNEL_TMID_Thread, ids, MAX_THR,
+	                                &count) < 0)
+		return 0;
+	if (count > MAX_THR)
+		count = MAX_THR;
+
+	for (i = 0; i < count; i++) {
+		SceKernelThreadInfo ti;
+		unsigned int low;
+
+		memset(&ti, 0, sizeof(ti));
+		ti.size = sizeof(ti);
+		if (sceKernelReferThreadStatus(ids[i], &ti) < 0)
+			continue;
+		low = ti.runClocks.low;
+		next[nn].id = ids[i];
+		next[nn].low = low;
+		nn++;
+		for (j = 0; j < MAX_THR; j++) {
+			if (g_thr_prev[j].id == ids[i] && n < max) {
+				strncpy(out[n].name, ti.name, sizeof(out[n].name) - 1);
+				out[n].name[sizeof(out[n].name) - 1] = 0;
+				out[n].us = low - g_thr_prev[j].low;
+				n++;
+				break;
+			}
+		}
+	}
+	memcpy(g_thr_prev, next, sizeof(g_thr_prev));
+
+	/* sort by cpu time, descending */
+	for (i = 1; i < n; i++) {
+		struct thr_cur t = out[i];
+
+		for (k = i - 1; k >= 0 && out[k].us < t.us; k--)
+			out[k + 1] = out[k];
+		out[k + 1] = t;
+	}
+	return n;
+}
+
+unsigned PspStats_Enter(enum pspstat_phase phase)
+{
+	unsigned int prev = g_cur_phase;
+
+	charge();
+	g_cur_phase = phase;
+	return prev;
+}
+
+void PspStats_Leave(unsigned prev)
+{
+	charge();
+	g_cur_phase = prev;
+}
+
 void PspStats_Poll(void)
 {
-	unsigned int now = sceKernelGetSystemTimeLow();
-	unsigned int elapsed;
+	unsigned int now;
+	unsigned int frames, i;
+	uint64_t total_us = 0;
 	struct ram_status r;
 	uint32_t fps10, tics10;
-	char line[256];
+	char line[1400];
+	char phases[640];
+	char thr[320];
+	char mem[200];
+	size_t len = 0, tl = 0;
+	unsigned int wall[PSTAT_NUM];
+	unsigned int au_sync, au_synth, au_filter, au_total, au_calls, au_misc;
+	struct thr_cur th[MAX_THR];
+	int nth;
 
 	if (!g_ms_tried)
 		open_ms_log();
+
+	now = charge();
 
 	if (!g_started) {
 		g_started = 1;
 		g_last_us = now;
 		g_frames = g_tics = 0;
+		memset(g_phase_us, 0, sizeof(g_phase_us));
+		memcpy(g_au_phase_prev, (const void *)g_au_phase, sizeof(g_au_phase_prev));
+		g_au_sync_prev = g_au_sync; g_au_synth_prev = g_au_synth;
+		g_au_filter_prev = g_au_filter; g_au_total_prev = g_au_total;
+		g_au_calls_prev = g_au_calls;
+		(void)sample_threads(th, MAX_THR); /* prime the baseline */
 		return;
 	}
 
-	elapsed = now - g_last_us;
-	if (elapsed < PERIOD_US)
+	if (now - g_last_us < PERIOD_US)
 		return;
 
-	g_uptime_us += elapsed;
-	fps10 = (uint32_t)(((uint64_t)g_frames * 10000000ULL) / elapsed);
-	tics10 = (uint32_t)(((uint64_t)g_tics * 10000000ULL) / elapsed);
+	for (i = 0; i < PSTAT_NUM; i++)
+		total_us += g_phase_us[i];
+	if (total_us == 0)
+		total_us = 1;
+
+	g_uptime_us += total_us;
+	fps10 = (uint32_t)(((uint64_t)g_frames * 10000000ULL) / total_us);
+	tics10 = (uint32_t)(((uint64_t)g_tics * 10000000ULL) / total_us);
+	frames = g_frames ? g_frames : 1;
+
+	/* Take the audio thread's time out of the main-thread cost center it
+	 * interrupted, so every microsecond is counted exactly once. */
+	for (i = 0; i < PSTAT_NUM; i++) {
+		unsigned int cur = g_au_phase[i];
+		unsigned int d = cur - g_au_phase_prev[i];
+
+		g_au_phase_prev[i] = cur;
+		wall[i] = g_phase_us[i] > d ? (unsigned int)g_phase_us[i] - d : 0;
+	}
+	au_sync = g_au_sync - g_au_sync_prev;     g_au_sync_prev = g_au_sync;
+	au_synth = g_au_synth - g_au_synth_prev;  g_au_synth_prev = g_au_synth;
+	au_filter = g_au_filter - g_au_filter_prev; g_au_filter_prev = g_au_filter;
+	au_total = g_au_total - g_au_total_prev;  g_au_total_prev = g_au_total;
+	au_calls = g_au_calls - g_au_calls_prev;  g_au_calls_prev = g_au_calls;
+	au_misc = au_total > au_sync + au_synth + au_filter
+	        ? au_total - au_sync - au_synth - au_filter : 0;
+
+#define MS100(us) ((unsigned int)((uint64_t)(us) / frames / 10U))
+	{
+		unsigned int tot100 = MS100(total_us);
+
+		len = (size_t)snprintf(phases, sizeof(phases),
+		                       "ms/frame: total=%u.%02u",
+		                       tot100 / 100U, tot100 % 100U);
+	}
+	for (i = 0; i < PSTAT_NUM && len < sizeof(phases); i++) {
+		unsigned int v = MS100(wall[i]);
+
+		len += (size_t)snprintf(phases + len, sizeof(phases) - len,
+		                        " %s=%u.%02u", phase_names[i],
+		                        v / 100U, v % 100U);
+	}
+	if (len < sizeof(phases)) {
+		len += (size_t)snprintf(phases + len, sizeof(phases) - len,
+		    " audio_sync=%u.%02u audio_synth=%u.%02u audio_filter=%u.%02u"
+		    " audio_misc=%u.%02u",
+		    MS100(au_sync) / 100U, MS100(au_sync) % 100U,
+		    MS100(au_synth) / 100U, MS100(au_synth) % 100U,
+		    MS100(au_filter) / 100U, MS100(au_filter) % 100U,
+		    MS100(au_misc) / 100U, MS100(au_misc) % 100U);
+	}
+#undef MS100
+
+	/* CPU share of every thread over the period (percent of wall time). */
+	nth = sample_threads(th, MAX_THR);
+	tl = (size_t)snprintf(thr, sizeof(thr),
+	    "audio_cb: %u calls, %u.%u%% of wall | thread cpu%%:",
+	    au_calls,
+	    (unsigned int)((uint64_t)au_total * 1000U / total_us) / 10U,
+	    (unsigned int)((uint64_t)au_total * 1000U / total_us) % 10U);
+	for (i = 0; (int)i < nth && i < 8 && tl < sizeof(thr); i++) {
+		unsigned int pm = (unsigned int)((uint64_t)th[i].us * 1000U / total_us);
+
+		if (pm < 5U)
+			break;
+		tl += (size_t)snprintf(thr + tl, sizeof(thr) - tl, " %s=%u.%u",
+		                       th[i].name, pm / 10U, pm % 10U);
+	}
+
+	memset(g_phase_us, 0, sizeof(g_phase_us));
 	g_frames = g_tics = 0;
 	g_last_us = now;
 
 	if (sample_ram(&r) == 0) {
 		uint32_t free10 = (uint32_t)(((uint64_t)r.free_bytes * 10U) / MIB);
 
-		snprintf(line, sizeof(line),
-		         "t=%us fps=%u.%u tics=%u.%u free=%u.%u MB (%u B) "
-		         "top_block=%u B in_use=%u B arena=%u B\n",
-		         (unsigned int)(g_uptime_us / 1000000U),
-		         (unsigned int)(fps10 / 10U), (unsigned int)(fps10 % 10U),
-		         (unsigned int)(tics10 / 10U), (unsigned int)(tics10 % 10U),
+		snprintf(mem, sizeof(mem),
+		         "free=%u.%u MB (%u B) top_block=%u B in_use=%u B arena=%u B",
 		         (unsigned int)(free10 / 10U), (unsigned int)(free10 % 10U),
 		         (unsigned int)r.free_bytes, (unsigned int)r.top_block,
 		         (unsigned int)r.in_use, (unsigned int)r.arena);
 	} else {
-		snprintf(line, sizeof(line),
-		         "t=%us fps=%u.%u tics=%u.%u free=unknown\n",
-		         (unsigned int)(g_uptime_us / 1000000U),
-		         (unsigned int)(fps10 / 10U), (unsigned int)(fps10 % 10U),
-		         (unsigned int)(tics10 / 10U), (unsigned int)(tics10 % 10U));
+		snprintf(mem, sizeof(mem), "free=unknown");
 	}
-	emit_line(line);
+
+	snprintf(line, sizeof(line),
+	         "t=%us fps=%u.%u | %s | tics=%u.%u | %s\n    %s\n",
+	         (unsigned int)(g_uptime_us / 1000000U),
+	         (unsigned int)(fps10 / 10U), (unsigned int)(fps10 % 10U),
+	         phases,
+	         (unsigned int)(tics10 / 10U), (unsigned int)(tics10 % 10U),
+	         mem, thr);
+
+	/* Writing the line is itself a cost center; it lands in the next period. */
+	{
+		unsigned int prev = PspStats_Enter(PSTAT_LOG);
+
+		emit_line(line);
+		PspStats_Leave(prev);
+	}
 }
 
 unsigned PspStats_FreeBytes(void)

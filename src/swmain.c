@@ -259,17 +259,28 @@ restart:
 		}
 
 		asynupdate();
-		swsndupdate();
+		{
+			unsigned int p = PspStats_Enter(PSTAT_SOUND);
+
+			swsndupdate();
+			PspStats_Leave(p);
+		}
 
 		/* if we have all the tic commands we need, we can move */
 		if (CanMove()) {
 			CalculateLag();
 			//DumpCmds();
+			unsigned int prev = PspStats_Enter(PSTAT_MOVE);
+
 			swmove();
 			PspStats_Tick();
+			PspStats_Enter(PSTAT_DISP);
 			swdisp();
+			PspStats_Enter(PSTAT_COLL);
 			swcollsn();
+			PspStats_Enter(PSTAT_SOUND);
 			swsound();
+			PspStats_Leave(prev);
 		}
 
 		// sdh 15/11/2001: dont thrash the

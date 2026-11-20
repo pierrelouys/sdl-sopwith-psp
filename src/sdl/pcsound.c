@@ -18,6 +18,7 @@
 
 #include "sw.h"
 #include "swsound.h"
+#include "psp_stats.h"
 
 #define VOLUME 4000 /* out of 1 << 15 */
 #define FILTER_KERNEL_LEN 51
@@ -194,17 +195,21 @@ static float OversampledSquareWave(int i)
 }
 
 // SDL callback function to generate sound output
+#define SYNTH_CHUNK 512
 static void SoundCallback(void *userdata, Uint8 *stream8, int len)
 {
 	static int lasttime;
 	static float lastfreq;
+	static float synth[SYNTH_CHUNK];
 	int16_t *stream = (int16_t *) stream8;
-	float sample;
-	int i;
+	int i, base;
+	unsigned int ph = PspStats_CurPhase();
+	unsigned int t0 = PspStats_Now(), t1, t_synth = 0, t_filter = 0;
 
 	len /= 2;  // 2 bytes per sample
 
 	swsndupdate();
+	t1 = PspStats_Now();
 
 	// lasttime stores the time offset from the last call.
 	// We save the time so that the multiple time slices all fit together
@@ -212,15 +217,25 @@ static void SoundCallback(void *userdata, Uint8 *stream8, int len)
 	// adjust lasttime to the new frequency
 	lasttime *= lastfreq / current_freq;
 
-	for (i = 0; i < len; ++i) {
-		if (!speaker_on) {
-			sample = 0;
-		} else {
-			sample = OversampledSquareWave(i + lasttime);
-		}
+	// Synthesis and filtering are done in separate passes (the filter state
+	// is independent of the synthesis) so each can be timed.
+	for (base = 0; base < len; base += SYNTH_CHUNK) {
+		int n = len - base < SYNTH_CHUNK ? len - base : SYNTH_CHUNK;
+		unsigned int a = PspStats_Now(), b, c;
 
-		sample = FilterNext(&tinny_filter, sample);
-		stream[i] = (signed int) (sample * VOLUME);
+		for (i = 0; i < n; ++i) {
+			synth[i] = speaker_on
+			    ? OversampledSquareWave(base + i + lasttime) : 0;
+		}
+		b = PspStats_Now();
+		for (i = 0; i < n; ++i) {
+			float sample = FilterNext(&tinny_filter, synth[i]);
+
+			stream[base + i] = (signed int) (sample * VOLUME);
+		}
+		c = PspStats_Now();
+		t_synth += b - a;
+		t_filter += c - b;
 	}
 
 	lasttime += len;
@@ -228,6 +243,8 @@ static void SoundCallback(void *userdata, Uint8 *stream8, int len)
 		lasttime = lasttime % (int) (1000 * output_freq / current_freq);
 	}
 	lastfreq = current_freq;
+
+	PspStats_AudioAdd(ph, t1 - t0, t_synth, t_filter, PspStats_Now() - t0);
 }
 
 void Speaker_Output(unsigned short count)

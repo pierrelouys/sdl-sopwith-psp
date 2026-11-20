@@ -186,6 +186,7 @@ static int TouchAreaHeight(void)
 void Vid_Update(void)
 {
 	SDL_Rect blit_rect = {0, 0, SCR_WDTH, SCR_HGHT + TouchAreaHeight()};
+	unsigned int prev;
 
 	if (!initted) {
 		Vid_Init();
@@ -201,8 +202,11 @@ void Vid_Update(void)
 	}
 
 	// Convert the game's 8-bit indexed framebuffer to RGBA and upload it.
+	prev = PspStats_Enter(PSTAT_BLIT);
 	SDL_LowerBlit(screenbuf, &blit_rect, argbbuffer, &blit_rect);
+	PspStats_Enter(PSTAT_UPLOAD);
 	SDL_UpdateTexture(texture, NULL, argbbuffer->pixels, argbbuffer->pitch);
+	PspStats_Enter(PSTAT_DRAW);
 	SDL_RenderClear(renderer);
 #ifdef SOPWITH_PSP
 	// Render directly at native PSP display coordinates, preserving the
@@ -225,7 +229,9 @@ void Vid_Update(void)
 	SDL_SetRenderTarget(renderer, NULL);
 	SDL_RenderCopy(renderer, texture_upscaled, NULL, NULL);
 #endif
+	PspStats_Enter(PSTAT_PRESENT);
 	SDL_RenderPresent(renderer);
+	PspStats_Leave(prev);
 	SDL_LockSurface(screenbuf);
 }
 
@@ -867,7 +873,7 @@ static void FingerMove(SDL_TouchFingerEvent *ev)
 extern volatile int psp_exit_requested;
 #endif
 
-static void GetEvents(void)
+static void GetEvents_Inner(void)
 {
 	SDL_Event event;
 	bool need_redraw = false;
@@ -984,6 +990,14 @@ static void GetEvents(void)
 	if (need_redraw) {
 		Vid_Update();
 	}
+}
+
+static void GetEvents(void)
+{
+	unsigned int prev = PspStats_Enter(PSTAT_INPUT);
+
+	GetEvents_Inner();
+	PspStats_Leave(prev);
 }
 
 void Vid_StartTextInput(void)
