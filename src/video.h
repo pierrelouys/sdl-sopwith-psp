@@ -60,6 +60,18 @@ extern int keybindings[NUM_KEYS];
 extern int controller_bindings[NUM_KEYS];
 
 extern bool vid_fullscreen;
+
+#ifdef SOPWITH_PSP
+// How the 320x200 game screen is placed on the PSP's 480x272 display.
+enum {
+	VID_SCALE_1X,          // unscaled, centred
+	VID_SCALE_FIT_HEIGHT,  // as large as fits the screen height, aspect kept
+	VID_SCALE_FILL,        // stretched to the whole screen (aspect not kept)
+	VID_NUM_SCALE_MODES
+};
+extern int vid_scalemode;
+const char *Vid_GetScaleModeName(int mode);
+#endif
 extern uint8_t *vid_vram;
 extern unsigned int vid_pitch;
 

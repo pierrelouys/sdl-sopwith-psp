@@ -182,7 +182,7 @@ static void deallton(TONETAB * ttp)
 	freetone = tt;
 }
 
-void initsndt(void)
+static void initsndt_nolock(void)
 {
 	TONETAB *tt;
 	int i;
@@ -195,7 +195,7 @@ void initsndt(void)
 	freetone = tonetab;
 }
 
-void stopsound(OBJECTS * ob)
+static void stopsound_nolock(OBJECTS * ob)
 {
 	TONETAB *tt = ob->ob_sound;
 
@@ -211,7 +211,7 @@ void stopsound(OBJECTS * ob)
 	ob->ob_sound = NULL;
 }
 
-void soundoff(void)
+static void soundoff_nolock(void)
 {
 	if (lastfreq) {
 
@@ -438,7 +438,7 @@ static void soundadj(void)
 	}
 }
 
-void swsound(void)
+static void swsound_nolock(void)
 {
 	TONETAB *tt;
 
@@ -512,7 +512,7 @@ void swsound(void)
 	soundtype = soundparm = 32767;
 }
 
-void sound(int type, int parm, OBJECTS * ob)
+static void sound_nolock(int type, int parm, OBJECTS * ob)
 {
 	// if we are already playing the title music, ignore
 	if (type == S_TITLE) {
@@ -533,7 +533,7 @@ void sound(int type, int parm, OBJECTS * ob)
 	}
 }
 
-void initsound(OBJECTS *ob, int type)
+static void initsound_nolock(OBJECTS *ob, int type)
 {
 	TONETAB *tt;
 
@@ -572,12 +572,12 @@ static int lastclock = 0;
 
 // Forget the elapsed wall-clock time (used after a pause) so the sound
 // timer does not try to catch up on every tick that passed meanwhile.
-void swsndresync(void)
+static void swsndresync_nolock(void)
 {
 	lastclock = 0;
 }
 
-void swsndupdate(void)
+static void swsndupdate_nolock(void)
 {
 	int thisclock = Timer_GetMS();
 
@@ -589,6 +589,72 @@ void swsndupdate(void)
 		lastclock += 1000 / 18.2;
 		soundadj();
 	}
+}
+
+
+// ---------------------------------------------------------------------------
+// Thread safety. On the PSP the audio callback (which calls swsndupdate ->
+// soundadj) runs on its own thread and preempts the game thread at any point,
+// while the game thread calls the functions below. They share the tone
+// tables, lastobj, toneadj, tune/place, soundtype and friends, so every public
+// entry point takes the same (recursive) lock. The game logic itself is
+// unchanged. Speaker_Lock/Unlock are no-ops where there is no such thread.
+// ---------------------------------------------------------------------------
+
+void initsndt(void)
+{
+	Speaker_Lock();
+	initsndt_nolock();
+	Speaker_Unlock();
+}
+
+void stopsound(OBJECTS * ob)
+{
+	Speaker_Lock();
+	stopsound_nolock(ob);
+	Speaker_Unlock();
+}
+
+void soundoff(void)
+{
+	Speaker_Lock();
+	soundoff_nolock();
+	Speaker_Unlock();
+}
+
+void swsound(void)
+{
+	Speaker_Lock();
+	swsound_nolock();
+	Speaker_Unlock();
+}
+
+void sound(int type, int parm, OBJECTS * ob)
+{
+	Speaker_Lock();
+	sound_nolock(type, parm, ob);
+	Speaker_Unlock();
+}
+
+void initsound(OBJECTS *ob, int type)
+{
+	Speaker_Lock();
+	initsound_nolock(ob, type);
+	Speaker_Unlock();
+}
+
+void swsndresync(void)
+{
+	Speaker_Lock();
+	swsndresync_nolock();
+	Speaker_Unlock();
+}
+
+void swsndupdate(void)
+{
+	Speaker_Lock();
+	swsndupdate_nolock();
+	Speaker_Unlock();
 }
 
 //

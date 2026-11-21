@@ -24,6 +24,7 @@
 #include "video.h"
 #include "sw.h"
 #include "psp_stats.h"
+#include "pcsound.h"
 #include "swend.h"
 #include "swinit.h"
 #include "swmain.h"
@@ -183,9 +184,154 @@ static int TouchAreaHeight(void)
 	return 0;
 }
 
+#ifdef SOPWITH_PSP
+// ---------------------------------------------------------------------------
+// PSP output. The game's 8-bit frame is scaled here in software, with exact
+// nearest-neighbour sampling (each destination pixel takes the source pixel
+// under its centre), and the result is uploaded as a texture that is drawn 1:1.
+// The GPU therefore never rescales anything, so no texture filter can blur
+// the pixels, and the pattern is symmetric. A non-integer factor (the 1.36x of
+// "Fit height") cannot make every pixel the same size: some source pixels are
+// 1 screen pixel wide and some 2, spread as evenly as possible.
+// ---------------------------------------------------------------------------
+#define PSP_SCR_W 480
+#define PSP_SCR_H 272
+
+int vid_scalemode = VID_SCALE_FIT_HEIGHT;
+
+static const char *const scalemode_names[VID_NUM_SCALE_MODES] = {
+	"1x scale", "Fit height", "Fill screen",
+};
+
+static int psp_layout_mode = -1;      // vid_scalemode the layout was built for
+static int psp_layout_src_h = 0;      // source height it was built for
+static SDL_Rect psp_dst;              // where the scaled image goes on screen
+static SDL_Surface *psp_scaled = NULL;  // RGBA, psp_dst.w x psp_dst.h
+static uint16_t psp_xmap[PSP_SCR_W];  // source column of each output column
+static uint16_t psp_ymap[PSP_SCR_H];  // source row of each output row
+
+const char *Vid_GetScaleModeName(int mode)
+{
+	if (mode < 0 || mode >= VID_NUM_SCALE_MODES) {
+		return "?";
+	}
+	return scalemode_names[mode];
+}
+
+// (Re)build the output size, the sampling tables, the RGBA buffer and the
+// texture for the current vid_scalemode.
+static void PspApplyLayout(void)
+{
+	int src_w = SCR_WDTH, src_h = SCR_HGHT + TouchAreaHeight();
+	int dw, dh, i;
+
+	if (vid_scalemode < 0 || vid_scalemode >= VID_NUM_SCALE_MODES) {
+		vid_scalemode = VID_SCALE_FIT_HEIGHT;  // bad value in the config
+	}
+
+	switch (vid_scalemode) {
+	case VID_SCALE_1X:
+		dw = src_w;
+		dh = src_h;
+		break;
+	case VID_SCALE_FILL:
+		dw = PSP_SCR_W;
+		dh = PSP_SCR_H;
+		break;
+	default:
+		dw = PSP_SCR_W + 1;  // forces the fit-height branch below
+		dh = PSP_SCR_H + 1;
+		break;
+	}
+	if (dw > PSP_SCR_W || dh > PSP_SCR_H) {
+		// Fit height, keeping the aspect ratio (1x would not fit either,
+		// with the touch area shown).
+		dh = PSP_SCR_H;
+		dw = (PSP_SCR_H * src_w) / src_h;
+		if (dw > PSP_SCR_W) {
+			dw = PSP_SCR_W;
+			dh = (PSP_SCR_W * src_h) / src_w;
+		}
+	}
+	if (dw < 1) dw = 1;
+	if (dh < 1) dh = 1;
+
+	psp_dst.x = (PSP_SCR_W - dw) / 2;
+	psp_dst.y = (PSP_SCR_H - dh) / 2;
+	psp_dst.w = dw;
+	psp_dst.h = dh;
+
+	// Output pixel i covers [i, i+1) of dw; its centre i + 0.5 lands on source
+	// position (i + 0.5) * src_w / dw, and the source pixel under it is used.
+	for (i = 0; i < dw; ++i) {
+		psp_xmap[i] = (uint16_t) (((2 * i + 1) * src_w) / (2 * dw));
+	}
+	for (i = 0; i < dh; ++i) {
+		psp_ymap[i] = (uint16_t) (((2 * i + 1) * src_h) / (2 * dh));
+	}
+
+	if (psp_scaled != NULL) {
+		SDL_FreeSurface(psp_scaled);
+	}
+	psp_scaled = SDL_CreateRGBSurfaceWithFormat(0, dw, dh, 32,
+	                                            SDL_PIXELFORMAT_RGBA32);
+	if (psp_scaled == NULL) {
+		ErrorExit("Failed to create PSP frame buffer: %s", SDL_GetError());
+	}
+	SDL_FillRect(psp_scaled, NULL, 0xff000000);
+
+	if (texture != NULL) {
+		SDL_DestroyTexture(texture);
+	}
+	SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
+	texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32,
+	                            SDL_TEXTUREACCESS_STREAMING, dw, dh);
+	if (texture == NULL) {
+		ErrorExit("Failed to create PSP texture: %s", SDL_GetError());
+	}
+
+	psp_layout_mode = vid_scalemode;
+	psp_layout_src_h = src_h;
+}
+
+// Palette-convert and scale the game frame (screenbuf) into psp_scaled.
+static void PspScaleFrame(void)
+{
+	const SDL_Palette *pal = screenbuf->format->palette;
+	const uint8_t *pixels = (const uint8_t *) screenbuf->pixels;
+	int pitch = screenbuf->pitch;
+	uint8_t *out = (uint8_t *) psp_scaled->pixels;
+	int opitch = psp_scaled->pitch;
+	int dw = psp_dst.w, dh = psp_dst.h;
+	uint32_t pal32[256];
+	int x, y, i, n;
+
+	memset(pal32, 0, sizeof(pal32));
+	n = pal->ncolors < 256 ? pal->ncolors : 256;
+	for (i = 0; i < n; ++i) {
+		pal32[i] = SDL_MapRGBA(psp_scaled->format, pal->colors[i].r,
+		                       pal->colors[i].g, pal->colors[i].b, 255);
+	}
+
+	for (y = 0; y < dh; ++y) {
+		uint32_t *dst = (uint32_t *) (out + y * opitch);
+		const uint8_t *src;
+
+		// A source row repeated by the scaling is just copied.
+		if (y > 0 && psp_ymap[y] == psp_ymap[y - 1]) {
+			memcpy(dst, out + (y - 1) * opitch, dw * sizeof(uint32_t));
+			continue;
+		}
+		src = pixels + psp_ymap[y] * pitch;
+		for (x = 0; x < dw; ++x) {
+			dst[x] = pal32[src[psp_xmap[x]]];
+		}
+	}
+}
+#endif
+
 void Vid_Update(void)
 {
-	SDL_Rect blit_rect = {0, 0, SCR_WDTH, SCR_HGHT + TouchAreaHeight()};
 	unsigned int prev;
 
 	if (!initted) {
@@ -201,33 +347,36 @@ void Vid_Update(void)
 		vid_vram -= SCR_HGHT * vid_pitch;
 	}
 
-	// Convert the game's 8-bit indexed framebuffer to RGBA and upload it.
+#ifdef SOPWITH_PSP
+	// Scale and convert in one pass, upload the result, draw it 1:1.
 	prev = PspStats_Enter(PSTAT_BLIT);
-	SDL_LowerBlit(screenbuf, &blit_rect, argbbuffer, &blit_rect);
+	if (vid_scalemode != psp_layout_mode
+	 || psp_layout_src_h != SCR_HGHT + TouchAreaHeight()) {
+		PspApplyLayout();
+	}
+	PspScaleFrame();
 	PspStats_Enter(PSTAT_UPLOAD);
-	SDL_UpdateTexture(texture, NULL, argbbuffer->pixels, argbbuffer->pitch);
+	SDL_UpdateTexture(texture, NULL, psp_scaled->pixels, psp_scaled->pitch);
 	PspStats_Enter(PSTAT_DRAW);
 	SDL_RenderClear(renderer);
-#ifdef SOPWITH_PSP
-	// Render directly at native PSP display coordinates, preserving the
-	// game's aspect ratio and centering the image instead of stretching it.
-	{
-		int src_h = SCR_HGHT + TouchAreaHeight();
-		SDL_Rect dst = {0, 0, 480, 272};
-		if (480 * src_h > 272 * SCR_WDTH) {
-			dst.w = (272 * SCR_WDTH) / src_h;
-			dst.x = (480 - dst.w) / 2;
-		} else {
-			dst.h = (480 * src_h) / SCR_WDTH;
-			dst.y = (272 - dst.h) / 2;
-		}
-		SDL_RenderCopy(renderer, texture, NULL, &dst);
-	}
+	SDL_RenderCopy(renderer, texture, NULL, &psp_dst);
 #else
-	SDL_SetRenderTarget(renderer, texture_upscaled);
-	SDL_RenderCopy(renderer, texture, NULL, NULL);
-	SDL_SetRenderTarget(renderer, NULL);
-	SDL_RenderCopy(renderer, texture_upscaled, NULL, NULL);
+	{
+		SDL_Rect blit_rect = {0, 0, SCR_WDTH, SCR_HGHT + TouchAreaHeight()};
+
+		// Convert the game's 8-bit indexed framebuffer to RGBA and upload it.
+		prev = PspStats_Enter(PSTAT_BLIT);
+		SDL_LowerBlit(screenbuf, &blit_rect, argbbuffer, &blit_rect);
+		PspStats_Enter(PSTAT_UPLOAD);
+		SDL_UpdateTexture(texture, NULL, argbbuffer->pixels,
+		                  argbbuffer->pitch);
+		PspStats_Enter(PSTAT_DRAW);
+		SDL_RenderClear(renderer);
+		SDL_SetRenderTarget(renderer, texture_upscaled);
+		SDL_RenderCopy(renderer, texture, NULL, NULL);
+		SDL_SetRenderTarget(renderer, NULL);
+		SDL_RenderCopy(renderer, texture_upscaled, NULL, NULL);
+	}
 #endif
 	PspStats_Enter(PSTAT_PRESENT);
 	SDL_RenderPresent(renderer);
@@ -453,15 +602,8 @@ static void Vid_SetMode(void)
 	pixel_format = SDL_PIXELFORMAT_RGBA32;
 	for (n = 0; n < NUM_KEYS; ++n) keysdown[n] = 0;
 	SDL_ShowCursor(SDL_DISABLE);
-	if (argbbuffer != NULL) SDL_FreeSurface(argbbuffer);
-	argbbuffer = SDL_CreateRGBSurfaceWithFormat(0, SCR_WDTH,
-	    SCR_HGHT + TOUCH_AREA_HEIGHT, 32, SDL_PIXELFORMAT_RGBA32);
-	if (argbbuffer == NULL) ErrorExit("Failed to create PSP frame buffer: %s", SDL_GetError());
-	SDL_FillRect(argbbuffer, NULL, 0xff000000);
-	if (texture != NULL) SDL_DestroyTexture(texture);
-	texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32,
-	    SDL_TEXTUREACCESS_STREAMING, SCR_WDTH, SCR_HGHT + TouchAreaHeight());
-	if (texture == NULL) ErrorExit("Failed to create PSP texture: %s", SDL_GetError());
+	// Output buffer, sampling tables and texture for vid_scalemode.
+	PspApplyLayout();
 	if (texture_upscaled != NULL) SDL_DestroyTexture(texture_upscaled);
 	texture_upscaled = NULL;
 	return;
@@ -881,6 +1023,7 @@ static void GetEvents_Inner(void)
 
 	// Once-a-second FPS / free memory log (runs in menus and in game).
 	PspStats_Poll();
+	Speaker_Watchdog();
 
 #ifdef SOPWITH_PSP
 	// Home button: every menu and game loop pumps events through here, so

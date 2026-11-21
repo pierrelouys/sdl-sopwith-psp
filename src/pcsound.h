@@ -20,6 +20,15 @@
 void Speaker_Init(void);
 void Speaker_Off(void);
 
+// Recursive lock shared by the audio thread and the game thread (see
+// swsound.c). No-ops unless the platform runs audio on its own thread.
+void Speaker_Lock(void);
+void Speaker_Unlock(void);
+
+// Call regularly from the main thread: restarts the audio device if its
+// callback thread has stopped running.
+void Speaker_Watchdog(void);
+
 //
 // Play a particular tone to the speaker
 //

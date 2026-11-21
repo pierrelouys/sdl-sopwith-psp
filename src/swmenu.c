@@ -131,6 +131,11 @@ enum menu_action ToggleConfigOption(const struct menuitem *item)
 			Vid_SetVideoPalette(*opt->value.i);
 		}
 #ifdef SOPWITH_PSP
+		else if (!strcasecmp(opt->name, "vid_scalemode")) {
+			// Vid_Update() (the menu redraws right after this) rebuilds
+			// the layout when it sees the new value.
+			*opt->value.i = (*opt->value.i + 1) % VID_NUM_SCALE_MODES;
+		}
 		else if (!strncmp(opt->name, "controller_", 11)) {
 			ChangeKeyBinding(item);
 		}
@@ -204,6 +209,9 @@ static void DrawConfigOption(const struct menuitem *item)
 			swputs(Vid_GetVideoPaletteName(*opt->value.i));
 		}
 #ifdef SOPWITH_PSP
+		else if (!strcasecmp(opt->name, "vid_scalemode")) {
+			swputs(Vid_GetScaleModeName(*opt->value.i));
+		}
 		else if (!strncmp(opt->name, "controller_", 11)) {
 			swputs(Vid_ControllerButtonNameByValue(*opt->value.i));
 		}

@@ -50,6 +50,7 @@
 
 #include <SDL.h>
 #include <pspkernel.h>
+#include <psppower.h>
 
 #define MIB (1024U * 1024U)
 #define PERIOD_US 3000000U
@@ -222,6 +223,15 @@ unsigned PspStats_Now(void)
 	return sceKernelGetSystemTimeLow();
 }
 
+void PspStats_Message(const char *msg)
+{
+	char line[200];
+
+	snprintf(line, sizeof(line), "[event] t=%us %s\n",
+	         (unsigned int)(g_uptime_us / 1000000U), msg);
+	emit_line(line);
+}
+
 unsigned PspStats_CurPhase(void)
 {
 	return g_cur_phase;
@@ -240,10 +250,58 @@ void PspStats_AudioAdd(unsigned phase, unsigned sync_us, unsigned synth_us,
 	g_au_calls++;
 }
 
+/* ---- clock monitor: every change of the CPU/bus clock is logged ---- */
+static int g_clk_cpu = -1, g_clk_bus = -1;
+static unsigned int g_clk_chk;
+
+void PspStats_SetClock(int pll, int cpu, int bus)
+{
+	char msg[170];
+	int was_cpu = scePowerGetCpuClockFrequencyInt();
+	int was_bus = scePowerGetBusClockFrequencyInt();
+	int ret = scePowerSetClockFrequency(pll, cpu, bus);
+
+	g_clk_cpu = scePowerGetCpuClockFrequencyInt();
+	g_clk_bus = scePowerGetBusClockFrequencyInt();
+	g_clk_chk = sceKernelGetSystemTimeLow();
+	snprintf(msg, sizeof(msg),
+	         "clock set: asked pll/cpu/bus=%d/%d/%d MHz (was cpu %d bus %d), "
+	         "now cpu %d bus %d MHz, ret=0x%08x",
+	         pll, cpu, bus, was_cpu, was_bus, g_clk_cpu, g_clk_bus,
+	         (unsigned int)ret);
+	PspStats_Message(msg);
+}
+
+/* Cheap: reads the clocks at most every 250 ms and says something only when
+ * they differ from the last values seen (the game, the system or a power
+ * event may have changed them). */
+static void clock_check(unsigned int now)
+{
+	char msg[120];
+	int cpu, bus;
+
+	if (now - g_clk_chk < 250000U)
+		return;
+	g_clk_chk = now;
+	cpu = scePowerGetCpuClockFrequencyInt();
+	bus = scePowerGetBusClockFrequencyInt();
+	if (cpu == g_clk_cpu && bus == g_clk_bus)
+		return;
+	if (g_clk_cpu < 0)
+		snprintf(msg, sizeof(msg), "clock: cpu %d bus %d MHz", cpu, bus);
+	else
+		snprintf(msg, sizeof(msg),
+		         "clock changed: cpu %d -> %d MHz, bus %d -> %d MHz",
+		         g_clk_cpu, cpu, g_clk_bus, bus);
+	g_clk_cpu = cpu;
+	g_clk_bus = bus;
+	PspStats_Message(msg);
+}
+
 /* ---- per-thread CPU time of every thread in the process ---- */
 #define MAX_THR 48
 struct thr_prev { SceUID id; unsigned int low; };
-struct thr_cur { char name[20]; unsigned int us; };
+struct thr_cur { char name[20]; unsigned int us; int status; int wait; };
 static struct thr_prev g_thr_prev[MAX_THR];
 
 static int sample_threads(struct thr_cur *out, int max)
@@ -276,6 +334,8 @@ static int sample_threads(struct thr_cur *out, int max)
 				strncpy(out[n].name, ti.name, sizeof(out[n].name) - 1);
 				out[n].name[sizeof(out[n].name) - 1] = 0;
 				out[n].us = low - g_thr_prev[j].low;
+				out[n].status = ti.status;
+				out[n].wait = ti.waitType;
 				n++;
 				break;
 			}
@@ -330,6 +390,7 @@ void PspStats_Poll(void)
 		open_ms_log();
 
 	now = charge();
+	clock_check(now);
 
 	if (!g_started) {
 		g_started = 1;
@@ -414,6 +475,26 @@ void PspStats_Poll(void)
 			break;
 		tl += (size_t)snprintf(thr + tl, sizeof(thr) - tl, " %s=%u.%u",
 		                       th[i].name, pm / 10U, pm % 10U);
+	}
+
+	/* If the audio callback did not run, say what its thread is doing (or
+	 * that it no longer exists), since that is the "audio went silent" case. */
+	if (au_calls == 0 && g_au_calls > 0 && tl < sizeof(thr)) {
+		int found = 0;
+
+		for (i = 0; (int)i < nth; i++) {
+			if (strncmp(th[i].name, "SDLAudio", 8) == 0) {
+				tl += (size_t)snprintf(thr + tl, sizeof(thr) - tl,
+				    " AUDIO_THREAD_STALLED(%s status=%d wait=%d)",
+				    th[i].name, th[i].status, th[i].wait);
+				found = 1;
+				break;
+			}
+		}
+		if (!found) {
+			snprintf(thr + tl, sizeof(thr) - tl,
+			         " AUDIO_THREAD_MISSING(exited)");
+		}
 	}
 
 	memset(g_phase_us, 0, sizeof(g_phase_us));

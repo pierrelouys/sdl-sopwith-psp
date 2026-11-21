@@ -69,6 +69,9 @@ static const struct conf_option confoptions[] = {
 	{"conf_big_explosions", CONF_BOOL, {&conf_big_explosions}},
 	{"conf_medals",         CONF_BOOL, {&conf_medals}},
 	{"vid_fullscreen",      CONF_BOOL, {&vid_fullscreen}},
+#ifdef SOPWITH_PSP
+	{"vid_scalemode",       CONF_INT, {&vid_scalemode}},
+#endif
 	{"snd_tinnyfilter",     CONF_BOOL, {&snd_tinnyfilter}},
 	{"conf_video_palette",  CONF_INT, {&conf_video_palette}},
 
@@ -296,7 +299,10 @@ static const struct menu keys_menu = {
 };
 
 static const struct menuitem options_menu_items[] = {
-#ifndef NO_FULLSCREEN
+#ifdef SOPWITH_PSP
+	// "Run fullscreen" means nothing on the PSP's fixed display.
+	CONFIG_OPTION("Screen scaling",          "vid_scalemode"),
+#elif !defined(NO_FULLSCREEN)
 	CONFIG_OPTION("Run fullscreen",          "vid_fullscreen"),
 #endif
 	CONFIG_OPTION("Video palette",           "conf_video_palette"),

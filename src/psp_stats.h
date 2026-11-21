@@ -39,6 +39,7 @@ void PspStats_Init(void);     /* once, at the very start of main() */
 void PspStats_Frame(void);    /* once per presented video frame */
 void PspStats_Tick(void);     /* once per game tic */
 unsigned PspStats_Now(void);       /* microsecond timestamp, any thread */
+void PspStats_Message(const char *msg); /* one "[event] ..." log line */
 unsigned PspStats_CurPhase(void);  /* main thread's current cost center */
 /* Called by the audio thread after each callback: the main-thread cost center
  * that was active when it started (the callback preempts that), and the
@@ -52,11 +53,15 @@ void PspStats_Poll(void);     /* call often; logs every 3 seconds */
 unsigned PspStats_FreeBytes(void);                       /* 0 if unknown */
 void PspStats_GetFreeText(char *text, size_t text_size); /* "12.3 MB" */
 void PspStats_Shutdown(void);
+/* Set PLL/CPU/bus clocks (MHz) and log the request, the return code and what the
+ * hardware reports afterwards. PspStats_Poll() then logs every later change. */
+void PspStats_SetClock(int pll, int cpu, int bus);
 #else
 #define PspStats_Init()                 ((void)0)
 #define PspStats_Frame()                ((void)0)
 #define PspStats_Tick()                 ((void)0)
 #define PspStats_Now()                  (0U)
+#define PspStats_Message(m)             ((void)(m))
 #define PspStats_CurPhase()             (0U)
 #define PspStats_AudioAdd(p, a, b, c, d) ((void)0)
 #define PspStats_Enter(p)               (0U)
@@ -65,6 +70,7 @@ void PspStats_Shutdown(void);
 #define PspStats_FreeBytes()            (0U)
 #define PspStats_GetFreeText(t, n)      ((void)0)
 #define PspStats_Shutdown()             ((void)0)
+#define PspStats_SetClock(p, c, b)      ((void)0)
 #endif
 
 #endif

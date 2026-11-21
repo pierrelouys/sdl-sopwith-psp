@@ -15,6 +15,7 @@
 
 #ifdef SOPWITH_PSP
 #include <pspkernel.h>
+#include <psppower.h>
 
 // Set by the exit callback; polled by the event loop in sdl/video.c, which
 // then shuts the game down cleanly. Works in the menus and in the game.
@@ -58,5 +59,14 @@ int main(int argc, char *argv[])
 #endif
     // Measure the heap before SDL or the game allocate anything.
     PspStats_Init();
+#ifdef SOPWITH_PSP
+    // CPU 75 MHz. The PLL cannot go below 190 MHz and the bus is always exactly
+    // PLL/2 (Power-Reference: scePowerSetClockFrequency; Power-Overview 10.1),
+    // so the valid way to ask for a 75 MHz CPU is 190/75/95. (75/75/37 was
+    // accepted with ret=0 but the log read back cpu 74, bus 95.) Set after
+    // PspStats_Init() so the change is logged; watch audio_* and user_main
+    // in sopwith.log, they scale up as the CPU clock goes down.
+    PspStats_SetClock(190, 75, 95);
+#endif
     return swmain(argc, argv);
 }
