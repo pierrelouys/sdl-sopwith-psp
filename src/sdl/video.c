@@ -24,6 +24,10 @@
 #include "video.h"
 #include "sw.h"
 #include "psp_stats.h"
+#ifdef SOPWITH_PSP
+#include <pspdisplay.h>
+#include <pspgu.h>
+#endif
 #include "pcsound.h"
 #include "swend.h"
 #include "swinit.h"
@@ -203,6 +207,7 @@ static const char *const scalemode_names[VID_NUM_SCALE_MODES] = {
 	"1x scale", "Fit height", "Fill screen",
 };
 
+static unsigned int psp_swap_vcount = 0;  // vblank count when last swap was queued
 static int psp_layout_mode = -1;      // vid_scalemode the layout was built for
 static int psp_layout_src_h = 0;      // source height it was built for
 static SDL_Rect psp_dst;              // where the scaled image goes on screen
@@ -379,7 +384,19 @@ void Vid_Update(void)
 	}
 #endif
 	PspStats_Enter(PSTAT_PRESENT);
+#ifdef SOPWITH_PSP
+	// The previous swap takes effect at the next vblank, and until then the
+	// old front buffer is still being displayed and is the one SDL draws
+	// into next. If no vblank has passed since it was queued, wait for one
+	// so we never draw into the buffer on screen. Normally a no-op.
+	if (sceDisplayGetVcount() == psp_swap_vcount) {
+		sceDisplayWaitVblankStart();
+	}
+#endif
 	SDL_RenderPresent(renderer);
+#ifdef SOPWITH_PSP
+	psp_swap_vcount = sceDisplayGetVcount();
+#endif
 	PspStats_Leave(prev);
 	SDL_LockSurface(screenbuf);
 }
@@ -598,6 +615,15 @@ static void Vid_SetMode(void)
 	if (renderer == NULL) {
 		ErrorExit("Failed to create SDL renderer: %s", SDL_GetError());
 	}
+	/* SDL's PSP renderer leaves the GU at its default of swapping the
+	 * displayed buffer immediately (next hsync), i.e. in the middle of a
+	 * scan-out, and only waits for vblank if none has passed since the last
+	 * present. The game presents far less often than 60 Hz, so the wait is
+	 * nearly always skipped and the swap tears. Ask for the swap to take
+	 * effect at the next vblank instead. This must come after the renderer
+	 * is created, because sceGuInit() resets it. */
+	guSwapBuffersBehaviour(PSP_DISPLAY_SETBUF_NEXTVSYNC);
+	psp_swap_vcount = sceDisplayGetVcount();
 	/* PSP output is positioned explicitly in Vid_Update above. */
 	pixel_format = SDL_PIXELFORMAT_RGBA32;
 	for (n = 0; n < NUM_KEYS; ++n) keysdown[n] = 0;

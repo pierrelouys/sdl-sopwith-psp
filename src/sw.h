@@ -47,8 +47,10 @@ typedef enum {
 
 // We only enable TCP/IP support if we have the appropriate socket header
 // files. Emscripten doesn't get TCP/IP.
+// The PSP build gets network games over ad hoc Wi-Fi (sdl/psp_adhoc.c).
 #if !defined(__EMSCRIPTEN__) && ( \
-    defined(HAVE_NETINET_IN_H) || defined(HAVE_WINSOCK_H))
+    defined(HAVE_NETINET_IN_H) || defined(HAVE_WINSOCK_H) \
+    || defined(SOPWITH_PSP))
 #define TCPIP
 #endif
 

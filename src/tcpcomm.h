@@ -23,4 +23,14 @@ extern void commout(unsigned char c);
 
 extern void commterm(void);
 
+#ifdef SOPWITH_PSP
+#include <stdbool.h>
+// PSP ad hoc transport (sdl/psp_adhoc.c): commconnect() and commlisten()
+// return instead of exiting when they cannot connect or the user cancels.
+extern bool commfailed(void);
+extern const char *commerror(void);
+// True if the player asked to cancel (Select); also marks the link failed.
+extern bool commabort(void);
+#endif
+
 #endif /* __TCPCOMM_H__ */

@@ -6,5 +6,6 @@
 #define HAVE_STDBOOL_H 1
 #define HAVE_ISATTY 1
 #define HISCORES_PATH ""
-/* TCP multiplayer is intentionally disabled in the PSP build. */
+/* Network games on the PSP use ad hoc Wi-Fi (src/sdl/psp_adhoc.c), not TCP/IP,
+ * so no socket headers are advertised here. */
 #endif

@@ -29,7 +29,7 @@
 #define AUDIO_RATE 48000
 #endif
 
-#define VOLUME 20000 /* out of 1 << 15; was 4000, far too quiet on the PSP */
+#define VOLUME 9000 /* out of 1 << 15; was 4000 (too quiet) then 20000 (too loud) */
 #define FILTER_KERNEL_LEN 51
 #define OVERSAMPLE_FACTOR 4  /* was 25: the callback ate ~88% of the PSP CPU */
 

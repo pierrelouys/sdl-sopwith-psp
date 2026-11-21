@@ -158,6 +158,7 @@ static void TitleScreenBackground(void *unused)
 	clrprmpt();
 }
 
+#ifndef SOPWITH_PSP
 static bool gethost(void)
 {
 	static char addrbuf[50];
@@ -170,6 +171,7 @@ static bool gethost(void)
 
 	return strcmp(addrbuf, "") != 0;
 }
+#endif
 
 #ifdef TCPIP
 static enum menu_action StartNetgameListen(const struct menuitem *item)
@@ -181,6 +183,13 @@ static enum menu_action StartNetgameListen(const struct menuitem *item)
 
 static enum menu_action StartNetgameConnect(const struct menuitem *item)
 {
+#ifdef SOPWITH_PSP
+	// Ad hoc games find each other by group name: no address to type.
+	asynhost = "ad hoc";
+	playmode = PLAYMODE_ASYNCH;
+	asynmode = ASYN_CONNECT;
+	return MENU_ACTION_RETURN;
+#else
 	if (gethost()) {
 		playmode = PLAYMODE_ASYNCH;
 		asynmode = ASYN_CONNECT;
@@ -188,11 +197,17 @@ static enum menu_action StartNetgameConnect(const struct menuitem *item)
 	} else {
 		return MENU_ACTION_NONE;
 	}
+#endif
 }
 
 static const struct menuitem netgame_menu_items[] = {
+#ifdef SOPWITH_PSP
+	{'L', "host ad hoc game",  StartNetgameListen},
+	{'C', "join ad hoc game",  StartNetgameConnect},
+#else
 	{'L', "listen for connection",  StartNetgameListen},
 	{'C', "connect to remote host", StartNetgameConnect},
+#endif
 	{0, NULL},
 };
 

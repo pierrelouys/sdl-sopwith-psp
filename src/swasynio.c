@@ -24,7 +24,11 @@
 #include "swtext.h"
 #include "swtitle.h"
 
+#ifdef SOPWITH_PSP
+#define ABORTMSG "\n\n         (Select to cancel)"
+#else
 #define ABORTMSG "\n\n         (Ctrl-C to abort)"
+#endif
 
 int asynport = DEFAULT_PORT;
 enum asyn_mode asynmode;
@@ -198,10 +202,16 @@ static void AssignPlayers(bool server_side)
 	for (;;) {
 		int c;
 
+#ifdef SOPWITH_PSP
+		if (commabort()) {
+			return;
+		}
+#else
 		if (ctlbreak()) {
 			ErrorExit("asyninit: user aborted");
 		}
-		
+#endif
+
 		c = commin();
 		if (c >= 0) {
 			if (server_side && c == SYNC_IM_PLAYER0) {
@@ -232,27 +242,83 @@ static void AssignPlayers(bool server_side)
 
 // setup connection
 
-static void asyninit(void)
+#ifdef SOPWITH_PSP
+// Connecting over ad hoc Wi-Fi can fail in ordinary ways (the WLAN switch is
+// off, nobody answered and the player cancelled), so rather than quitting the
+// whole game, say what happened and go back to the title menu.
+static void ShowAsynFailure(void)
+{
+	int start;
+
+	clrprmpt();
+	swputs("  ");
+	swputs(commerror());
+	swputs("\n\n  Returning to the menu...");
+	Vid_Update();
+
+	start = Timer_GetMS();
+	while (Timer_GetMS() < start + 2500) {
+		ctlbreak();  // keeps the HOME button working
+		Timer_Sleep(50);
+	}
+}
+#endif
+
+static bool asyninit(void)
 {
 	if (asynmode == ASYN_LISTEN) {
 		swtitln();
 		clrprmpt();
+#ifdef SOPWITH_PSP
+		swputs("  Hosting an ad hoc game.\n"
+		       "  Waiting for another PSP to join..." ABORTMSG);
+#else
 		swputs("  Listening for connection..." ABORTMSG);
+#endif
 		Vid_Update();
 		commlisten();
+#ifdef SOPWITH_PSP
+		if (commfailed()) {
+			ShowAsynFailure();
+			return false;
+		}
+#endif
 		AssignPlayers(true);
+#ifdef SOPWITH_PSP
+		if (commfailed()) {
+			ShowAsynFailure();
+			return false;
+		}
+#endif
 	} else if (asynmode == ASYN_CONNECT) {
 		swtitln();
 		clrprmpt();
+#ifdef SOPWITH_PSP
+		swputs("  Searching for an ad hoc game...\n" ABORTMSG);
+#else
 		swputs("  Attempting to connect to\n  ");
 		swputs(asynhost);
 		swputs(" ...");
+#endif
 		Vid_Update();
 		commconnect(asynhost);
+#ifdef SOPWITH_PSP
+		if (commfailed()) {
+			ShowAsynFailure();
+			return false;
+		}
+#endif
 		AssignPlayers(false);
+#ifdef SOPWITH_PSP
+		if (commfailed()) {
+			ShowAsynFailure();
+			return false;
+		}
+#endif
 	} else {
 		ErrorExit("asynmode: unknown asynmode %d", asynmode);
 	}
+	return true;
 }
 
 void init1asy(void)
@@ -260,7 +326,15 @@ void init1asy(void)
 #ifndef TCPIP
 	ErrorExit("TCP/IP support not compiled into binary!");
 #else
-	asyninit();
+	if (!asyninit()) {
+		// Could not connect (PSP ad hoc only; the TCP version exits).
+		// Drop back to the title menu: swinitlevel() carries on for a
+		// moment as a single player level, which is then thrown away.
+		commterm();
+		playmode = PLAYMODE_UNSET;
+		restart_flag = true;
+		return;
+	}
 	clrprmpt();
 	swputs("  Waiting for other player...");
 	Synchronize();

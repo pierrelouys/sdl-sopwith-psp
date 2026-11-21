@@ -16,6 +16,12 @@ set(SOPWITH_COMMON
 set(SOPWITH_SDL src/sdl/video.c src/sdl/psp_stats.c src/sdl/pcsound.c src/sdl/timer.c
     src/sdl/controller.c src/sdl/main.c)
 
+if(PSP)
+    # Network games use ad hoc Wi-Fi instead of TCP sockets.
+    list(REMOVE_ITEM SOPWITH_COMMON src/tcpcomm.c)
+    list(APPEND SOPWITH_SDL src/sdl/psp_adhoc.c)
+endif()
+
 add_executable(sopwith ${SOPWITH_COMMON} ${SOPWITH_SDL})
 target_include_directories(sopwith PRIVATE ${CMAKE_CURRENT_BINARY_DIR} src src/sdl ${SDL2_INCLUDE_DIRS})
 target_compile_options(sopwith PRIVATE ${SDL2_CFLAGS_OTHER})
@@ -25,10 +31,13 @@ configure_file(${CMAKE_CURRENT_SOURCE_DIR}/psp-config.h.in ${CMAKE_CURRENT_BINAR
 
 if(PSP)
     target_compile_definitions(sopwith PRIVATE SOPWITH_PSP=1)
-    target_link_libraries(sopwith PRIVATE pspaudio psppower)
+    target_link_libraries(sopwith PRIVATE pspgu pspdisplay pspaudio psppower
+        pspnet pspnet_adhoc pspnet_adhocctl psputility pspwlan)
     if(BUILD_PRX)
-        create_pbp_file(TARGET sopwith TITLE "SDL Sopwith" VERSION 01.00 BUILD_PRX)
+        create_pbp_file(TARGET sopwith TITLE "SDL Sopwith" VERSION 01.00 BUILD_PRX
+                        ICON_PATH ${CMAKE_CURRENT_SOURCE_DIR}/icon.png)
     else()
-        create_pbp_file(TARGET sopwith TITLE "SDL Sopwith" VERSION 01.00)
+        create_pbp_file(TARGET sopwith TITLE "SDL Sopwith" VERSION 01.00
+                        ICON_PATH ${CMAKE_CURRENT_SOURCE_DIR}/icon.png)
     endif()
 endif()
