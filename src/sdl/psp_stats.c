@@ -26,10 +26,10 @@
  *
  * Each line goes to three places, each opened and written with sceIo so it
  * does not depend on stdio redirection:
- *   - host0:/sopwith.log   (the file tools/psplink/run.sh tails), appended
+ *   - sopwith.log          (in the launch folder; the file tools/psplink/run.sh tails), appended
  *   - stdout               (the PSPLINK console / pspsh)
  *   - a Memory Stick file  "sopwith-stats.log" in the SDL preferences
- *                          directory, else ms0:/sopwith-stats.log
+ *                          directory, else the launch folder
  * A banner line is written from PspStats_Init(), before SDL starts, so a
  * missing banner means this module never ran. Any channel that fails to open
  * is reported (as its sceIo error code) on the others.
@@ -39,7 +39,7 @@
  */
 #include "psp_stats.h"
 
-#ifdef SOPWITH_PSP
+#if defined(SOPWITH_PSP) && !defined(SOPWITH_NO_STATS)
 
 #include <stdint.h>
 #include <stdio.h>
@@ -171,7 +171,7 @@ static void open_ms_log(void)
 		snprintf(g_ms_path, sizeof(g_ms_path), "%s%s", pref, LOG_NAME);
 		SDL_free(pref);
 	} else {
-		snprintf(g_ms_path, sizeof(g_ms_path), "ms0:/%s", LOG_NAME);
+		snprintf(g_ms_path, sizeof(g_ms_path), "%s", LOG_NAME);
 	}
 	g_ms_fd = sceIoOpen(g_ms_path,
 	                    PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
@@ -185,14 +185,14 @@ void PspStats_Init(void)
 {
 	char line[256];
 
-	g_host_fd = sceIoOpen("host0:/sopwith.log",
+	g_host_fd = sceIoOpen("sopwith.log",
 	                      PSP_O_WRONLY | PSP_O_CREAT | PSP_O_APPEND, 0777);
 	g_heap_ok = calibrate_heap_end() == 0;
 	g_mark_us = sceKernelGetSystemTimeLow();
 	atexit(PspStats_Shutdown);
 
 	snprintf(line, sizeof(line),
-	         "[stats] init: host0:/sopwith.log %s (0x%08x), heap %s "
+	         "[stats] init: sopwith.log %s (0x%08x), heap %s "
 	         "heap_end=0x%08x calibration=%u us\n",
 	         g_host_fd >= 0 ? "open" : "FAILED", (unsigned int)g_host_fd,
 	         g_heap_ok ? "ok" : "calibration FAILED",
@@ -566,4 +566,4 @@ void PspStats_Shutdown(void)
 	}
 }
 
-#endif /* SOPWITH_PSP */
+#endif /* SOPWITH_PSP && !SOPWITH_NO_STATS */

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Build SDL Sopwith as a PSPLINK-loadable PRX, stage its resources on host0:/,
-# launch it through PSPLINK, and follow sopwith.log on the host.
+# Stage the PSPLink PRX (CMake target sopwith_prx) and maps/ in SDL_SOPWITH_YYYYMMDD_PSPLINK/, launch it
+# through PSPLINK, and follow sopwith.log on the host.
 #
 #   tools/psplink/run.sh               build, stage, launch, follow log
 #   tools/psplink/run.sh --build-only  build and stage only
+#   build.sh all sets SOPWITH_SKIP_BUILD=1: it has already built, so only staging is left.
 #   PSPDEV=/path/to/pspdev JOBS=4 PSPLINK_PORT=10000 USBHOSTFS_SUDO=auto
 set -euo pipefail
 
@@ -12,7 +13,8 @@ ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd -P)"
 MODE="${1:---push}"
 PORT="${PSPLINK_PORT:-10000}"
 JOBS="${JOBS:-$(nproc)}"
-HOST_DIR="${PSPLINK_HOST_DIR:-$ROOT/dist/psplink}"
+HOST_NAME="SDL_SOPWITH_$(date +%Y%m%d)_PSPLINK"   # 28 characters; the cap is 31
+HOST_DIR="${PSPLINK_HOST_DIR:-$ROOT/$HOST_NAME}"
 RUNTIME_DIR="$ROOT/maps"
 BUILD_DIR="$ROOT/build-psp"
 APP_PRX="sopwith.prx"
@@ -57,27 +59,24 @@ else
   die "Could not find PSPDEV. Set PSPDEV or install it under ~/pspdev, /usr/local/pspdev, or /opt/pspdev."
 fi
 
-for tool in cmake psp-gcc psp-config psp-prxgen psp-fixup-imports; do
+for tool in cmake psp-gcc; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool not found. Check PSPDEV=$PSPDEV and PATH."
 done
 
-say "Building SDL Sopwith with PSPSDK PRX linker settings"
-# BUILD_PRX=ON selects the SDK PRX linker script for the ELF. The ELF is then
-# converted into a PRX for PSPLINK.
-cmake -S "$ROOT" -B "$BUILD_DIR" \
-    -DCMAKE_TOOLCHAIN_FILE="$PSPDEV/psp/share/pspdev.cmake" \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DPSP=ON \
-    -DBUILD_PRX=ON
-cmake --build "$BUILD_DIR" --parallel "$(nproc)"
-BUILT_ELF="$BUILD_DIR/sopwith"
-BUILT_PRX="$BUILD_DIR/$APP_PRX"
+if [[ "${SOPWITH_SKIP_BUILD:-0}" != 1 ]]; then
+  say "Building the PRX"
+  cmake -S "$ROOT" -B "$BUILD_DIR" -DCMAKE_TOOLCHAIN_FILE="$PSPDEV/psp/share/pspdev.cmake" \
+        -DCMAKE_BUILD_TYPE=Release -DPSP=ON
+  cmake --build "$BUILD_DIR" --parallel "$JOBS" --target sopwith_prx
+fi
+BUILT_ELF="$BUILD_DIR/psplink/sopwith"
+BUILT_PRX="$BUILD_DIR/psplink/$APP_PRX"
 [[ -s "$BUILT_ELF" ]] || die "Sopwith ELF was not produced: $BUILT_ELF"
-psp-prxgen "$BUILT_ELF" "$BUILT_PRX"
 [[ -s "$BUILT_PRX" ]] || die "PSPLINK PRX was not produced: $BUILT_PRX"
 [[ -d "$RUNTIME_DIR" ]] || die "Runtime resources were not produced: $RUNTIME_DIR"
 
-# host0:/ is the usbhostfs working directory. Retain the PowerShell/WSL helpers.
+# host0:/ is the usbhostfs working directory.
+rm -rf "$ROOT"/SDL_SOPWITH_[0-9]*_PSPLINK
 mkdir -p "$HOST_DIR/maps"
 cp -a "$RUNTIME_DIR/." "$HOST_DIR/maps/"
 cp "$BUILT_PRX" "$HOST_DIR/$APP_PRX"

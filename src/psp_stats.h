@@ -1,5 +1,5 @@
 /* PSP performance/memory logger: every 3 seconds it writes FPS, ms/frame per cost
- * center, game tics/s and free RAM to host0:/sopwith.log, stdout and a Memory Stick file.
+ * center, game tics/s and free RAM to sopwith.log (launch folder), stdout and a Memory Stick file.
  * The memory figures come from mallinfo() sampling (no probe thread, no
  * allocation while sampling). On non-PSP builds everything compiles to
  * nothing. See sdl/psp_stats.c. */
@@ -34,7 +34,9 @@ enum pspstat_phase {
 	PSTAT_NUM
 };
 
-#ifdef SOPWITH_PSP
+/* -DSOPWITH_NO_STATS (build.sh release) compiles the performance log out. The
+ * CPU clock request stays. */
+#if defined(SOPWITH_PSP) && !defined(SOPWITH_NO_STATS)
 void PspStats_Init(void);     /* once, at the very start of main() */
 void PspStats_Frame(void);    /* once per presented video frame */
 void PspStats_Tick(void);     /* once per game tic */
@@ -70,7 +72,11 @@ void PspStats_SetClock(int pll, int cpu, int bus);
 #define PspStats_FreeBytes()            (0U)
 #define PspStats_GetFreeText(t, n)      ((void)0)
 #define PspStats_Shutdown()             ((void)0)
+#ifdef SOPWITH_PSP
+#define PspStats_SetClock(p, c, b)      ((void)scePowerSetClockFrequency((p), (c), (b)))
+#else
 #define PspStats_SetClock(p, c, b)      ((void)0)
+#endif
 #endif
 
 #endif

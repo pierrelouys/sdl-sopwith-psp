@@ -28,12 +28,10 @@ From the repository root:
 ./tools/psplink/run.sh
 ```
 
-The runner configures and builds with CMake into `build-psp/`
-(`cmake -S . -B build-psp ... -DPSP=ON`, then
-`cmake --build build-psp --parallel "$(nproc)"`), converts the ELF to
-`sopwith.prx`, stages the PRX, unstripped ELF and `maps/` tree under
-`dist/psplink/`, exposes that directory as `host0:/`, starts the module with
-`ldstart host0:/sopwith.prx`, and tails `host0:/sopwith.log`.
+The runner builds the `sopwith_prx` CMake target in `build-psp/` (the same build directory and objects as
+`build.sh`), stages the PRX, the unstripped ELF and `maps/` in `SDL_SOPWITH_YYYYMMDD_PSPLINK/` at the repo root,
+exposes that directory as `host0:/`, starts the module with `ldstart host0:/sopwith.prx`, and tails
+`host0:/sopwith.log`.
 
 Useful overrides:
 

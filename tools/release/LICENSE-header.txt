@@ -1,0 +1,15 @@
+SDL Sopwith for PSP
+
+Sopwith was written by David L. Clark and BMB Compuscience Canada, and
+David L. Clark released its source code under the GNU General Public License.
+
+SDL Sopwith is by Simon Howard (fragglet), with contributions from Christoph
+Reichenbach and Jesse Smith (see AUTHORS):
+https://github.com/fragglet/sdl-sopwith
+
+The PSP port (this program) is a modification of SDL Sopwith and is released
+under the same terms: GNU General Public License version 2 or (at your option)
+any later version. The full text of version 2 follows.
+
+------------------------------------------------------------------------
+

@@ -22,22 +22,48 @@ if(PSP)
     list(APPEND SOPWITH_SDL src/sdl/psp_adhoc.c)
 endif()
 
-add_executable(sopwith ${SOPWITH_COMMON} ${SOPWITH_SDL})
-target_include_directories(sopwith PRIVATE ${CMAKE_CURRENT_BINARY_DIR} src src/sdl ${SDL2_INCLUDE_DIRS})
-target_compile_options(sopwith PRIVATE ${SDL2_CFLAGS_OTHER})
-target_link_libraries(sopwith PRIVATE ${SDL2_LIBRARIES} m)
+# Every source is compiled once and shared by all outputs. The sources that include psp_stats.h
+# have two variants, with and without the performance log (-DSOPWITH_NO_STATS); each is compiled once too.
+set(SOPWITH_LOG_SRC src/swmain.c src/sdl/main.c src/sdl/video.c src/sdl/pcsound.c
+    src/sdl/timer.c src/sdl/psp_stats.c)
+set(SOPWITH_FIXED_SRC ${SOPWITH_COMMON} ${SOPWITH_SDL})
+list(REMOVE_ITEM SOPWITH_FIXED_SRC ${SOPWITH_LOG_SRC})
+
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/psp-config.h.in ${CMAKE_CURRENT_BINARY_DIR}/config.h)
 
-
-if(PSP)
-    target_compile_definitions(sopwith PRIVATE SOPWITH_PSP=1)
-    target_link_libraries(sopwith PRIVATE pspgu pspdisplay pspaudio psppower
-        pspnet pspnet_adhoc pspnet_adhocctl psputility pspwlan)
-    if(BUILD_PRX)
-        create_pbp_file(TARGET sopwith TITLE "SDL Sopwith" VERSION 01.00 BUILD_PRX
-                        ICON_PATH ${CMAKE_CURRENT_SOURCE_DIR}/icon.png)
-    else()
-        create_pbp_file(TARGET sopwith TITLE "SDL Sopwith" VERSION 01.00
-                        ICON_PATH ${CMAKE_CURRENT_SOURCE_DIR}/icon.png)
+function(sopwith_objects name)
+    add_library(${name} OBJECT ${ARGN})
+    target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_BINARY_DIR} src src/sdl ${SDL2_INCLUDE_DIRS})
+    target_compile_options(${name} PRIVATE ${SDL2_CFLAGS_OTHER})
+    if(PSP)
+        target_compile_definitions(${name} PRIVATE SOPWITH_PSP=1)
     endif()
+endfunction()
+
+sopwith_objects(sopwith_fixed ${SOPWITH_FIXED_SRC})
+sopwith_objects(sopwith_log ${SOPWITH_LOG_SRC})
+
+if(NOT PSP)
+    add_executable(sopwith $<TARGET_OBJECTS:sopwith_fixed> $<TARGET_OBJECTS:sopwith_log>)
+    target_link_libraries(sopwith PRIVATE ${SDL2_LIBRARIES} m)
+    return()
 endif()
+
+sopwith_objects(sopwith_nolog ${SOPWITH_LOG_SRC})
+target_compile_definitions(sopwith_nolog PRIVATE SOPWITH_NO_STATS=1)
+
+# Links the shared objects into <build>/<dir>/ : the ELF and EBOOT.PBP (and sopwith.prx with BUILD_PRX).
+function(sopwith_psp_exe target log_objects dir)
+    add_executable(${target} $<TARGET_OBJECTS:sopwith_fixed> $<TARGET_OBJECTS:${log_objects}>)
+    set_target_properties(${target} PROPERTIES OUTPUT_NAME sopwith
+        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/${dir})
+    target_link_libraries(${target} PRIVATE ${SDL2_LIBRARIES} m pspgu pspdisplay pspaudio psppower
+        pspnet pspnet_adhoc pspnet_adhocctl psputility pspwlan)
+    create_pbp_file(TARGET ${target} TITLE "SDL Sopwith" VERSION 01.00
+                    ICON_PATH ${CMAKE_CURRENT_SOURCE_DIR}/icon.png
+                    OUTPUT_DIR ${CMAKE_BINARY_DIR}/${dir} ${ARGN})
+endfunction()
+
+sopwith_psp_exe(sopwith_release sopwith_nolog release)         # the release: plain EBOOT, no performance log
+sopwith_psp_exe(sopwith_debug   sopwith_log   debug)           # plain EBOOT with the performance log
+sopwith_psp_exe(sopwith_prx     sopwith_log   psplink BUILD_PRX)  # PRX for PSPLink only; never released

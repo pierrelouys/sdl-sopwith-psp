@@ -1,66 +1,59 @@
+# sdl-sopwith (PSP)
 
-SDL Sopwith is a port of the game "Sopwith", which was originally
-by BMB Compuscience Canada. The original author David L. Clark
-has kindly released the source code under the GNU GPL.
+Sopwith on the PSP, made by porting fragglet's [SDL Sopwith](https://github.com/fragglet/sdl-sopwith) to the PSPSDK. It is a straight port: the game is the same SDL Sopwith, with a PSP video, audio, input and network layer under it.
 
-Features:
+Sopwith itself is the 1984 biplane shooter by David L. Clark and BMB Compuscience Canada. Clark released the source under the GPL, and Simon Howard built SDL Sopwith from it.
 
-* Uses LibSDL, so will run on most modern operating systems, and also
-  the web (via emscripten)
-* Support for loading custom levels
-* TCP/IP multiplayer
-* PC speaker emulation
-* Multiple palettes that emulate a selection of old monitors
-* Medals feature
+## Why
 
-## PSP port
+Sopwith on DOSBox always meant fiddling with the controls. On the PSP the buttons are bound once and it just starts.
 
-Build with CMake (`-DPSP=ON`, add `-DBUILD_PRX=ON` for PSPLINK); see
-`tools/psplink/README.md` for the PSPLINK workflow.
+## Status
 
-**CPU clock:** the game never changes the PSP's CPU, RAM or bus clock. It runs
-at whatever clock the system or launcher (or a plugin such as a clock
-manager) has set. This is deliberate; do not add `scePowerSetClockFrequency()`
-calls.
+Runs on real hardware (PSP-1000). Ad hoc multiplayer is written but untested.
 
-Controls:
+## What the port changes
 
-* D-pad up/down - pull down / pull up
-* Left stick up/down - same as the D-pad; left stick right/left - accelerate /
-  decelerate (the stick cannot flip the plane)
-* Cross - accelerate, Square - decelerate, Triangle - flip the plane
-* L - drop bomb, R - fire
-* Select - fly home, Start - pause / resume
-* Home - exit (works in the menus and in the game)
+- **Video:** the game's 8-bit frame is scaled in software with nearest-neighbour sampling and drawn 1:1, so no filter blurs it. Three modes: 1x scale, Fit height (default, keeps the aspect ratio) and Fill screen (stretched). The choice is saved in the config.
+- **Controls:** PSP buttons are bound by default (list below) and can be rebound in the menu by pressing the PSP button you want. Home exits from the menus and from the game.
+- **CPU clock:** the game asks for a 75 MHz CPU (PLL 190, bus 95) at start-up to save battery. The PLL cannot go below 190 MHz, and the bus is always half the PLL. Everything else is unchanged.
+- **Audio:** the PC speaker emulation is kept, with a reduced oversampling factor so the audio callback does not eat the CPU.
+- **Multiplayer:** TCP/IP is replaced by ad hoc Wi-Fi (`src/sdl/psp_adhoc.c`). One PSP picks "host ad hoc game", the other "join ad hoc game"; there is no address to type. PDP datagrams are unreliable and Sopwith needs an ordered stream, so a small acknowledgement layer on top retransmits whatever the peer has not confirmed.
+- **Performance log:** once a second, FPS, game tics per second (the game targets 10), free RAM and the time spent in each phase (draw, game logic, blit, upload, sleep, audio) go to `sopwith.log` in the launch folder, to stdout and to `sopwith-stats.log`. The 75 MHz clock and any later clock change are logged too.
 
-Saved controller bindings in an existing config file override these defaults.
+Everything else (the game, the AI, medals, palettes, custom mission loader, the SDL/Windows/Linux/macOS/web code) is upstream SDL Sopwith and is still in the tree. Custom missions load with the `-m` command-line option, which the PSP launcher cannot pass.
 
-Performance log: once a second the game writes a line with frames per second,
-game tics per second (the game targets 10), free RAM and the average time spent
-in each drawing/game phase. It goes to `host0:/sopwith.log` (the file the
-PSPLINK runner tails), to stdout, and to `sopwith-stats.log` on the Memory
-Stick. Free RAM is read from `mallinfo()` and the heap size measured once at
-startup (`src/sdl/psp_stats.c`).
+## Controls
 
-## More Info
+| PSP | Action |
+|---|---|
+| D-pad up / down | pull down / pull up |
+| Left stick up / down | same as D-pad |
+| Left stick right / left | accelerate / decelerate |
+| Cross / Square | accelerate / decelerate |
+| Triangle | flip the plane |
+| L / R | drop bomb / fire |
+| Select | fly home |
+| Start | pause |
+| Home | exit |
 
-More information about SDL Sopwith is available in some of the files
-included here:
+Bindings saved in an existing config override these.
 
-* AUTHORS - People responsible for this
-* COPYING - License information (GNU GPL)
-* FAQ - Frequently asked questions about SDL Sopwith
-* NEWS - What's new, ChangeLog
+## Build
 
-You can find lots more information about the original Sopwith here:
+Needs [pspdev](https://github.com/pspdev/pspdev) (PSPSDK with SDL2 and CMake).
 
-* http://www.sopwith.org/
-* https://fragglet.github.io/sdl-sopwith
-* https://en.wikipedia.org/wiki/Sopwith_(video_game)
+```sh
+./build.sh            # EBOOT with the performance log -> build-psp/debug/EBOOT.PBP
+./build.sh release    # EBOOT without the performance log; packages SDL_SOPWITH_YYYYMMDD/
+./build.sh all        # performance log on; packages the folder, links the PRX and runs it through PSPLink
+./build.sh clean
+```
 
-## Feedback
+`release` produces `SDL_SOPWITH_YYYYMMDD/` at the repo root with `EBOOT.PBP`, `README.md`, `LICENSE` and `THIRD_PARTY_NOTICES.md`. The PSPLink PRX is never in it; it is staged in `SDL_SOPWITH_YYYYMMDD_PSPLINK/` at the repo root, together with `maps/`. The release is a plain (non-PRX) EBOOT. The PRX exists only for PSPLink. All commands share `build-psp/`: each source is compiled once and reused, and only the few files that depend on the performance log exist in two variants, so running `release` after `all` (or the other way round) recompiles only those. PSPLink setup, including WSL2 USB passthrough, is in `tools/psplink/README.md`.
 
-If you like SDL Sopwith, email me and let me know!
+The CMake build is the PSP one; the original autotools build for the other platforms is untouched.
 
-Simon Howard <fraggle@gmail.com>
+## Licence
 
+GNU GPL version 2 or later, same as upstream. See `COPYING.md` for the text and `AUTHORS` for the people. Third-party parts are listed in `tools/release/THIRD_PARTY_NOTICES.md`.
