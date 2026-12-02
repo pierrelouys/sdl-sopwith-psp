@@ -1,4 +1,4 @@
-# sdl-sopwith (PSP)
+# SDL-Sopwith PSP
 
 Sopwith on the PSP, made by porting fragglet's [SDL Sopwith](https://github.com/fragglet/sdl-sopwith) to the PSPSDK. It is a straight port: the game is the same SDL Sopwith, with a PSP video, audio, input and network layer under it.
 
