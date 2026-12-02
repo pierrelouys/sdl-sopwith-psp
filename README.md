@@ -12,6 +12,14 @@ Sopwith on DOSBox always meant fiddling with the controls. On the PSP the button
 
 Runs on real hardware (PSP-1000). Ad hoc multiplayer is written but untested.
 
+![Title screen and main menu](doc/img/20261202033352.png)
+
+*The title screen: SDL Sopwith version 2.9.0, the copyright lines for BMB Compuscience, David L. Clark and Simon Howard and Jesse Smith, and the GPL line. The menu below it offers single player (selected), single player versus computer, network game, game options and quit game.*
+
+![In-game screen](doc/img/20261202033443.png)
+
+*In game, in the 480x272 PSP frame: a plane in the middle of an explosion, with debris flying around it, over the white ground line. The score, 250, is at the bottom left, and the radar strip runs along the bottom right.*
+
 ## What the port changes
 
 - **Video:** the game's 8-bit frame is scaled in software with nearest-neighbour sampling and drawn 1:1, so no filter blurs it. Three modes: 1x scale, Fit height (default, keeps the aspect ratio) and Fill screen (stretched). The choice is saved in the config.
